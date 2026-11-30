@@ -23,7 +23,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential git pkg-config wget curl \
             texinfo bison flex gawk libgmp-dev libmpfr-dev libmpc-dev \
-            libtool libtool-bin automake autoconf patch xz-utils bzip2 gzip gettext zlib1g-dev \
+            libtool libtool-bin automake autoconf patch xz-utils bzip2 gzip gettext autopoint zlib1g-dev \
+            gtk-doc-tools libglib2.0-dev libglib2.0-dev-bin \
             libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev \
             p7zip-full squashfs-tools genisoimage perl python3
 
@@ -41,6 +42,14 @@ jobs:
       - name: Build sonix_player for the device
         working-directory: sonix-player
         run: make target -j"$(nproc)"
+
+      - name: Toolchain logs (on failure)
+        if: failure()
+        working-directory: sonix-player
+        run: |
+          for f in $(ls -t tmp/rbdev-build/*.log 2>/dev/null | head -2); do
+            echo "===== $f"; tail -60 "$f"
+          done
 
       - name: Binary sanity
         working-directory: sonix-player

@@ -23,6 +23,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential git pkg-config wget curl \
             texinfo bison flex gawk libgmp-dev libmpfr-dev libmpc-dev \
+            libtool libtool-bin automake autoconf patch xz-utils bzip2 gzip gettext zlib1g-dev \
             libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev \
             p7zip-full squashfs-tools genisoimage perl python3
 

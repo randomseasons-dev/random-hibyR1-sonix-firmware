@@ -98,6 +98,10 @@ static lv_obj_t *sleep_audiobook_btn;
 static lv_obj_t *sleep_podcast_btn;
 static lv_obj_t *wifi_transfer_btn;
 static lv_obj_t *gapless_btn;
+// R1 fork
+static lv_obj_t *always_on_btn;
+static lv_obj_t *shuffle_songs_btn;
+static lv_obj_t *shuffle_albums_btn;
 
 // ---------------------------------------------------------------------------
 // Which buttons the panel carries, and where
@@ -132,6 +136,9 @@ static const char *const button_key[QP_BTN_COUNT] = {
 	[QP_BTN_SLEEP_PODCAST] = "sleep_podcast",
 	[QP_BTN_WIFI_TRANSFER] = "wifi_transfer",
 	[QP_BTN_GAPLESS] = "gapless",
+	[QP_BTN_ALWAYS_ON] = "always_on",
+	[QP_BTN_SHUFFLE_SONGS] = "shuffle_songs",
+	[QP_BTN_SHUFFLE_ALBUMS] = "shuffle_albums",
 };
 
 static const char *const button_tag[QP_BTN_COUNT] = {
@@ -151,6 +158,9 @@ static const char *const button_tag[QP_BTN_COUNT] = {
 	[QP_BTN_SLEEP_PODCAST] = "quickpanel_sleep_podcast",
 	[QP_BTN_WIFI_TRANSFER] = "wifitransfer_title",
 	[QP_BTN_GAPLESS] = "musicsettings_gapless_playback",
+	[QP_BTN_ALWAYS_ON] = "quickpanel_always_on",
+	[QP_BTN_SHUFFLE_SONGS] = "quickpanel_shuffle_songs",
+	[QP_BTN_SHUFFLE_ALBUMS] = "quickpanel_shuffle_albums",
 };
 
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
@@ -1023,6 +1033,11 @@ static bool button_removed(quickpanel_button_t b) {
 	return b == QP_BTN_AIRPLAY || b == QP_BTN_SONIXLINK || b == QP_BTN_WIFI_TRANSFER;
 }
 
+// R1 fork: the buttons this build adds.
+static bool r1_new_button(quickpanel_button_t b) {
+	return b == QP_BTN_ALWAYS_ON || b == QP_BTN_SHUFFLE_SONGS || b == QP_BTN_SHUFFLE_ALBUMS;
+}
+
 static void order_load(void) {
 	if (order_loaded) {
 		return;
@@ -1033,6 +1048,8 @@ static void order_load(void) {
 	int grid = saved_version < 4 ? QP_SLOT_VISIBLE : QP_SLOT_COUNT;
 
 	bool placed[QP_BTN_COUNT] = {false};
+	uint8_t fresh[QP_BTN_COUNT];
+	int fresh_n = 0;
 
 	// Long enough for a saved grid of empty places plus every button the file
 	// never mentioned, which is the worst a hand-edited file can produce.
@@ -1059,6 +1076,10 @@ static void order_load(void) {
 		// sleep timers, Wi-Fi transfer and gapless. Appending them would change a
 		// panel nobody asked to change, so they wait among the unused ones, where
 		// the settings page shows them.
+		if (r1_new_button((quickpanel_button_t)i)) {
+			fresh[fresh_n++] = (uint8_t)i; // placed below, into an empty place
+			continue;
+		}
 		bool waits = i == QP_BTN_DLNA || i == QP_BTN_SLEEP_MUSIC || i == QP_BTN_SLEEP_AUDIOBOOK ||
 					 i == QP_BTN_SLEEP_PODCAST || i == QP_BTN_WIFI_TRANSFER || i == QP_BTN_GAPLESS;
 		if ((saved_version < 2 && i == QP_BTN_FADE) || waits) {
@@ -1123,6 +1144,21 @@ static void order_load(void) {
 		}
 	}
 	hidden_n = (uint8_t)kept;
+
+	// R1 fork: the new buttons, the first time: into the first empty places,
+	// the rest among the unused ones.
+	for (int k = 0; k < fresh_n; k++) {
+		bool put = false;
+		for (int i = 0; i < QP_SLOT_COUNT && !put; i++) {
+			if (slots[i] >= QP_BTN_COUNT) {
+				slots[i] = fresh[k];
+				put = true;
+			}
+		}
+		if (!put) {
+			hidden[hidden_n++] = fresh[k];
+		}
+	}
 }
 
 // Writes `count` names from `items` under `key`, "-" for an empty place.
@@ -1195,6 +1231,12 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return wifi_transfer_btn;
 	case QP_BTN_GAPLESS:
 		return gapless_btn;
+	case QP_BTN_ALWAYS_ON:
+		return always_on_btn;
+	case QP_BTN_SHUFFLE_SONGS:
+		return shuffle_songs_btn;
+	case QP_BTN_SHUFFLE_ALBUMS:
+		return shuffle_albums_btn;
 	default:
 		return NULL;
 	}
@@ -1416,6 +1458,12 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_wifi_transfer_quick;
 	case QP_BTN_GAPLESS:
 		return &icon_gapless_on_quick;
+	case QP_BTN_ALWAYS_ON:
+		return &icon_eye;
+	case QP_BTN_SHUFFLE_SONGS:
+		return &icon_shuffle;
+	case QP_BTN_SHUFFLE_ALBUMS:
+		return &icon_album;
 	default:
 		return &icon_wifi;
 	}
@@ -1535,6 +1583,11 @@ static void refresh_audio_buttons(void) {
 		}
 	}
 	circle_button_set_on(gapless_btn, gapless);
+
+	// R1 fork
+	circle_button_set_on(always_on_btn, power_screen_always_on());
+	circle_button_set_on(shuffle_songs_btn, device_state_shuffle_inside());
+	circle_button_set_on(shuffle_albums_btn, device_state_shuffle_albums());
 }
 
 // After a button has switched something: the circles repaint, and the page
@@ -1794,16 +1847,157 @@ static void sleep_podcast_clicked_cb(lv_event_t *e) {
 
 static void open_page(lv_obj_t *screen);
 
-// A hold opens the page that sets the length: the playback options for music,
-// the audiobook options, the podcast settings. Looked up at the press rather
-// than when the buttons are made, since not every one of those pages exists
-// by then.
+// R1 fork: a hold puts a slider over the panel instead of opening the
+// settings page: 30 minutes to 4 hours in steps of 15, starting from the
+// length the timer has now. OK keeps that length and switches the timer on;
+// Cancel, or a tap beside the card, leaves everything as it was.
+#define SLEEP_STEP_MIN 15
+#define SLEEP_MIN_STEPS 2  // 30 minutes
+#define SLEEP_MAX_STEPS 16 // 4 hours
+
+static lv_obj_t *sleep_overlay;
+static lv_obj_t *sleep_slider;
+static lv_obj_t *sleep_value;
+static sleeptimer_kind_t sleep_kind;
+
+static void sleep_value_show(void) {
+	int minutes = (int)lv_slider_get_value(sleep_slider) * SLEEP_STEP_MIN;
+	int h = minutes / 60, m = minutes % 60;
+	if (h && m) {
+		lv_label_set_text_fmt(sleep_value, "%d h %02d min", h, m);
+	} else if (h) {
+		lv_label_set_text_fmt(sleep_value, "%d h", h);
+	} else {
+		lv_label_set_text_fmt(sleep_value, "%d min", m);
+	}
+}
+
+static void sleep_overlay_close(void) {
+	if (sleep_overlay) {
+		// Async: this runs from a click on one of the overlay's own buttons.
+		lv_obj_delete_async(sleep_overlay);
+		sleep_overlay = NULL;
+		sleep_slider = NULL;
+		sleep_value = NULL;
+	}
+}
+
+static void sleep_slider_cb(lv_event_t *e) {
+	(void)e;
+	sleep_value_show();
+}
+
+static void sleep_ok_cb(lv_event_t *e) {
+	(void)e;
+	if (!sleep_slider) {
+		return;
+	}
+	int minutes = (int)lv_slider_get_value(sleep_slider) * SLEEP_STEP_MIN;
+	sleeptimer_set_minutes(sleep_kind, minutes);
+	sleeptimer_set_enabled(sleep_kind, true);
+	sleep_overlay_close();
+	toggled();
+}
+
+static void sleep_cancel_cb(lv_event_t *e) {
+	// Only a tap on the dim backdrop itself or on Cancel, not one on the card.
+	if (lv_event_get_target(e) != lv_event_get_current_target(e)) {
+		return;
+	}
+	sleep_overlay_close();
+}
+
+static lv_obj_t *sleep_button(lv_obj_t *parent, const char *tag, lv_event_cb_t cb, bool primary) {
+	lv_obj_t *btn = lv_btn_create(parent);
+	lv_obj_set_flex_grow(btn, 1);
+	lv_obj_set_height(btn, 64);
+	lv_obj_set_style_radius(btn, 32, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+	lv_obj_set_style_border_width(btn, 0, 0);
+	if (primary) {
+		lv_obj_set_style_bg_color(btn, theme()->accent, 0);
+		lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
+	} else {
+		lv_obj_add_style(btn, &theme_style_switch, 0);
+	}
+	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *label = lv_label_create(btn);
+	lv_obj_set_style_text_font(label, &font_ui_26, 0);
+	lv_obj_set_style_text_color(label, primary ? lv_color_white() : theme()->text_primary, 0);
+	lv_label_set_text(label, tr(tag));
+	lv_obj_center(label);
+	return btn;
+}
+
 static void sleep_page_cb(lv_event_t *e) {
-	sleeptimer_kind_t kind = (sleeptimer_kind_t)(intptr_t)lv_event_get_user_data(e);
-	lv_obj_t *screen = kind == SLEEPTIMER_MUSIC		 ? musicsettings_playback_screen()
-					   : kind == SLEEPTIMER_AUDIOBOOK ? audiobooksettings_screen
-													  : podcastpage_settings_screen();
-	open_page(screen);
+	long_press_consumed = true; // the release is not also a tap on the button
+	if (sleep_overlay) {
+		return; // already up
+	}
+	sleep_kind = (sleeptimer_kind_t)(intptr_t)lv_event_get_user_data(e);
+
+	sleep_overlay = lv_obj_create(lv_layer_top());
+	lv_obj_remove_style_all(sleep_overlay);
+	lv_obj_set_size(sleep_overlay, lv_pct(100), lv_pct(100));
+	lv_obj_set_style_bg_color(sleep_overlay, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(sleep_overlay, LV_OPA_60, 0);
+	lv_obj_set_clickable(sleep_overlay, true);
+	lv_obj_set_scrollable(sleep_overlay, false);
+	lv_obj_add_event_cb(sleep_overlay, sleep_cancel_cb, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *card = lv_obj_create(sleep_overlay);
+	lv_obj_add_style(card, &theme_style_card, 0);
+	lv_obj_set_width(card, lv_pct(88));
+	lv_obj_set_height(card, LV_SIZE_CONTENT);
+	lv_obj_center(card);
+	lv_obj_set_scrollable(card, false);
+	lv_obj_set_style_pad_all(card, 24, 0);
+	lv_obj_set_style_pad_row(card, 24, 0);
+	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+	lv_obj_t *title = lv_label_create(card);
+	lv_obj_add_style(title, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(title, &font_ui_22, 0);
+	lv_label_set_text(title, tr(button_tag[sleep_kind == SLEEPTIMER_MUSIC		  ? QP_BTN_SLEEP_MUSIC
+											   : sleep_kind == SLEEPTIMER_AUDIOBOOK ? QP_BTN_SLEEP_AUDIOBOOK
+																					: QP_BTN_SLEEP_PODCAST]));
+
+	sleep_value = lv_label_create(card);
+	lv_obj_add_style(sleep_value, &theme_style_text, 0);
+	lv_obj_set_style_text_font(sleep_value, &font_ui_26, 0);
+
+	sleep_slider = lv_slider_create(card);
+	lv_obj_set_width(sleep_slider, lv_pct(90));
+	lv_obj_set_height(sleep_slider, 10);
+	lv_slider_set_range(sleep_slider, SLEEP_MIN_STEPS, SLEEP_MAX_STEPS);
+	lv_obj_set_style_radius(sleep_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+	lv_obj_set_style_bg_color(sleep_slider, theme()->text_secondary, LV_PART_MAIN);
+	lv_obj_set_style_bg_opa(sleep_slider, LV_OPA_40, LV_PART_MAIN);
+	lv_obj_set_style_radius(sleep_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(sleep_slider, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_radius(sleep_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+	lv_obj_set_style_bg_color(sleep_slider, lv_color_white(), LV_PART_KNOB);
+	theme_apply_slider_knob(sleep_slider);
+	lv_obj_set_style_pad_all(sleep_slider, 12, LV_PART_KNOB);
+	lv_obj_set_ext_click_area(sleep_slider, 24);
+	int steps = (sleeptimer_minutes(sleep_kind) + SLEEP_STEP_MIN / 2) / SLEEP_STEP_MIN;
+	steps = steps < SLEEP_MIN_STEPS ? SLEEP_MIN_STEPS : steps > SLEEP_MAX_STEPS ? SLEEP_MAX_STEPS : steps;
+	lv_slider_set_value(sleep_slider, steps, LV_ANIM_OFF);
+	lv_obj_add_event_cb(sleep_slider, sleep_slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
+	sleep_value_show();
+
+	lv_obj_t *row = lv_obj_create(card);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_width(row, lv_pct(100));
+	lv_obj_set_height(row, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_column(row, 16, 0);
+	lv_obj_t *cancel = sleep_button(row, "cancel", sleep_cancel_cb, false);
+	(void)cancel;
+	sleep_button(row, "ok", sleep_ok_cb, true);
+
+	lv_obj_move_foreground(sleep_overlay);
 }
 
 // DLNA, the third of the same family: a phone pushes music at the player over
@@ -1896,6 +2090,37 @@ static void gapless_clicked_cb(lv_event_t *e) {
 static void gapless_page_cb(lv_event_t *e) {
 	(void)e;
 	open_page(musicsettings_fade_screen());
+}
+
+// R1 fork: three switches with no page behind them.
+static void always_on_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	power_set_screen_always_on(!power_screen_always_on());
+	toggled();
+}
+
+static void shuffle_songs_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	device_state_set_shuffle_inside(!device_state_shuffle_inside());
+	toggled();
+}
+
+static void shuffle_albums_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	device_state_set_shuffle_albums(!device_state_shuffle_albums());
+	toggled();
 }
 
 static void gain_clicked_cb(lv_event_t *e) {
@@ -2163,6 +2388,22 @@ void quickpanel_init(gui_config_t *cfg) {
 	gapless_btn = make_circle_button(row, &icon_gapless_off_quick);
 	lv_obj_add_event_cb(gapless_btn, gapless_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_event_cb(gapless_btn, gapless_page_cb, LV_EVENT_LONG_PRESSED, NULL);
+
+	// R1 fork: Always on, Shuffle songs, Shuffle albums. Their glyphs are the
+	// 30-pixel ones of the rest of the interface, drawn at the quick size.
+	always_on_btn = make_circle_button(row, &icon_eye);
+	lv_obj_add_event_cb(always_on_btn, always_on_clicked_cb, LV_EVENT_CLICKED, NULL);
+	shuffle_songs_btn = make_circle_button(row, &icon_shuffle);
+	lv_obj_add_event_cb(shuffle_songs_btn, shuffle_songs_clicked_cb, LV_EVENT_CLICKED, NULL);
+	shuffle_albums_btn = make_circle_button(row, &icon_album);
+	lv_obj_add_event_cb(shuffle_albums_btn, shuffle_albums_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *r1_tiles[] = {always_on_btn, shuffle_songs_btn, shuffle_albums_btn};
+	for (size_t i = 0; i < sizeof(r1_tiles) / sizeof(r1_tiles[0]); i++) {
+		lv_obj_t *glyph = lv_obj_get_child(r1_tiles[i], 0);
+		if (glyph) {
+			lv_image_set_scale(glyph, 256 * 44 / 30);
+		}
+	}
 
 	bright_row = lv_obj_create(controls_card);
 	lv_obj_set_size(bright_row, lv_pct(100), BRIGHT_ROW_H);

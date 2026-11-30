@@ -362,7 +362,8 @@ static void rank(lrclib_record_t *list, int count, int duration, const char *alb
 	}
 }
 
-lrclib_result_t lrclib_search(const char *title, const char *artist, const char *album, int duration_secs, lrclib_record_t **records, int *count) {
+static lrclib_result_t search_all(const char *title, const char *artist, const char *album, int duration_secs,
+								  lrclib_record_t **records, int *count, bool strict) {
 	*records = NULL;
 	*count = 0;
 	if (!title || !title[0] || !artist || !artist[0]) {
@@ -377,6 +378,7 @@ lrclib_result_t lrclib_search(const char *title, const char *artist, const char 
 	int found = 0;
 	bool instrumental = false;
 	lrclib_result_t result = search(query, LRCLIB_ATTEMPTS, LRCLIB_TIMEOUT_SECS, &list, &found, &instrumental);
+	bool unanswered = false; // a later search got no answer
 
 	// R1 fork: nothing under the tags as they are: the bare name and the first
 	// artist, when that is something else.
@@ -386,7 +388,9 @@ lrclib_result_t lrclib_search(const char *title, const char *artist, const char 
 	bool cleaner = strcmp(clean_title, title) != 0 || strcmp(clean_artist, artist) != 0;
 	if (result == LRCLIB_NOT_FOUND && found == 0 && cleaner &&
 		build_query(query, sizeof(query), clean_title, clean_artist)) {
-		search(query, LRCLIB_FREE_ATTEMPTS, LRCLIB_TIMEOUT_SECS, &list, &found, &instrumental);
+		if (search(query, LRCLIB_FREE_ATTEMPTS, LRCLIB_TIMEOUT_SECS, &list, &found, &instrumental) == LRCLIB_NETWORK) {
+			unanswered = true;
+		}
 	}
 
 	if (result == LRCLIB_NOT_FOUND && found == 0 &&
@@ -394,13 +398,19 @@ lrclib_result_t lrclib_search(const char *title, const char *artist, const char 
 		// LRCLIB has already said it has nothing under these tags: a free-text
 		// search that does not answer leaves that as the answer, rather than
 		// reporting LRCLIB as unreachable. What it does find is in `found`.
-		search(query, LRCLIB_FREE_ATTEMPTS, LRCLIB_FREE_TIMEOUT_SECS, &list, &found, &instrumental);
+		if (search(query, LRCLIB_FREE_ATTEMPTS, LRCLIB_FREE_TIMEOUT_SECS, &list, &found, &instrumental) == LRCLIB_NETWORK) {
+			unanswered = true;
+		}
 	}
 
 	if (found == 0) {
 		free(list);
 		if (result == LRCLIB_NOT_FOUND && instrumental) {
 			result = LRCLIB_INSTRUMENTAL;
+		}
+		// R1 fork: "nothing" only when every search was answered.
+		if (strict && unanswered) {
+			result = LRCLIB_NETWORK;
 		}
 		fprintf(stderr, "lrclib: '%s' by '%s': %d\n", title, artist, (int)result);
 		return result;
@@ -460,4 +470,12 @@ bool lrclib_save(const char *path, const char *text) {
 	}
 	fprintf(stderr, "lrclib: saved %s (%zu bytes)\n", target, len);
 	return true;
+}
+
+lrclib_result_t lrclib_search(const char *title, const char *artist, const char *album, int duration_secs, lrclib_record_t **records, int *count) {
+	return search_all(title, artist, album, duration_secs, records, count, false);
+}
+
+lrclib_result_t lrclib_search_strict(const char *title, const char *artist, const char *album, int duration_secs, lrclib_record_t **records, int *count) {
+	return search_all(title, artist, album, duration_secs, records, count, true);
 }

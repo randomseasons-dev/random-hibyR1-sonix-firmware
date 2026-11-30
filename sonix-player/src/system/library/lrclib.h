@@ -34,6 +34,10 @@ typedef struct {
 // Free them with lrclib_free().
 lrclib_result_t lrclib_search(const char *title, const char *artist, const char *album, int duration_secs, lrclib_record_t **records, int *count);
 
+// R1 fork: the same, but LRCLIB_NETWORK whenever one of the searches got no
+// answer and nothing was found, so LRCLIB_NOT_FOUND means "answered: none".
+lrclib_result_t lrclib_search_strict(const char *title, const char *artist, const char *album, int duration_secs, lrclib_record_t **records, int *count);
+
 void lrclib_free(lrclib_record_t *records, int count);
 
 // R1 fork: the song's bare name -- "(feat. X)", "[2011 Remaster]", " - Live"

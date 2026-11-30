@@ -157,16 +157,15 @@ bool device_state_play_random_album(library_filter_t filter, const char *value);
 bool device_state_folder_chaining(void);
 void device_state_set_folder_chaining(bool on);
 
-// R1 fork: two shuffles for the chaining above, each on its own.
+// R1 fork: two shuffles, each on its own.
 //
-// Shuffle albums and folders: when a record or a folder ends, the next one is
-// picked at random -- records from the list a random order was started from
-// ("Play in random order"), otherwise from every record; folders from every
-// folder of the card holding a track of the library. Each plays once before
-// any comes round again.
+// Shuffle albums: when a record or a folder ends, the next one is picked at
+// random (each once before any comes round again), with or without the two
+// chaining options above.
 //
-// Shuffle inside: each record or folder chained in is dealt shuffled, opening
-// on a track at random. The playback mode becomes shuffle for it.
+// Shuffle songs (the "inside" pair): the player's own shuffle mode, so any
+// list plays in random order; a record or folder chained in opens on a random
+// track.
 bool device_state_shuffle_albums(void);
 void device_state_set_shuffle_albums(bool on);
 bool device_state_shuffle_inside(void);

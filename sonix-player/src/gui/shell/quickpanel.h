@@ -67,6 +67,10 @@ typedef enum {
 	QP_BTN_SLEEP_PODCAST,
 	QP_BTN_WIFI_TRANSFER,
 	QP_BTN_GAPLESS,
+	// R1 fork
+	QP_BTN_ALWAYS_ON,
+	QP_BTN_SHUFFLE_SONGS,
+	QP_BTN_SHUFFLE_ALBUMS,
 	QP_BTN_COUNT,
 	QP_BTN_NONE = QP_BTN_COUNT, // an empty place in the grid
 } quickpanel_button_t;

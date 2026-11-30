@@ -939,11 +939,28 @@ void device_state_set_shuffle_albums(bool on) {
 	config_save();
 }
 
-bool device_state_shuffle_inside(void) { return config_get_int("player", "shuffle_inside", 0) != 0; }
+// R1 fork: "shuffle songs" is the player's own shuffle mode, so any list
+// plays in random order; repeat-all stays as it was beside it.
+bool device_state_shuffle_inside(void) {
+	playback_mode_t m = playlist_get_mode();
+	return m == PLAYBACK_MODE_SHUFFLE || m == PLAYBACK_MODE_SHUFFLE_REPEAT;
+}
 
 void device_state_set_shuffle_inside(bool on) {
-	config_set_int("player", "shuffle_inside", on ? 1 : 0);
-	config_save();
+	playback_mode_t m = playlist_get_mode();
+	playback_mode_t want = m;
+	if (on) {
+		want = m == PLAYBACK_MODE_REPEAT_ALL ? PLAYBACK_MODE_SHUFFLE_REPEAT
+			   : (m == PLAYBACK_MODE_SHUFFLE || m == PLAYBACK_MODE_SHUFFLE_REPEAT) ? m
+																				   : PLAYBACK_MODE_SHUFFLE;
+	} else if (m == PLAYBACK_MODE_SHUFFLE_REPEAT) {
+		want = PLAYBACK_MODE_REPEAT_ALL;
+	} else if (m == PLAYBACK_MODE_SHUFFLE) {
+		want = PLAYBACK_MODE_NORMAL;
+	}
+	if (want != m) {
+		playlist_set_mode(want);
+	}
 }
 
 // Set by chain_beside() for the one record or folder it is about to start
@@ -1619,23 +1636,25 @@ static bool chain_beside(bool forward) {
 	bool shuffle_inside = forward && device_state_shuffle_inside();
 
 	const char *album = playlist_album();
-	if (album && album[0] && device_state_album_chaining()) {
+	// R1 fork: "shuffle albums" chains by itself, without the two options.
+	if (album && album[0] && (device_state_album_chaining() || shuffle_order)) {
 		char held[256];
 		snprintf(held, sizeof(held), "%s", album); // the queue is about to be replaced
 		chain_inside_pending = shuffle_inside;
 		bool started = random_albums_beside(held, forward) ||
-					   (forward && shuffle_order && random_albums_begin(held)) || play_album_beside(held, forward);
+					   (forward && shuffle_order && random_albums_begin(held)) ||
+					   (device_state_album_chaining() && play_album_beside(held, forward));
 		chain_inside_pending = false;
 		if (started) {
 			return true;
 		}
 	}
-	if (device_state_folder_chaining() && !playlist_is_custom()) {
+	if ((device_state_folder_chaining() || shuffle_order) && !playlist_is_custom()) {
 		char file[512];
 		snprintf(file, sizeof(file), "%s", current_metadata_file); // changes as the next folder starts
 		chain_inside_pending = shuffle_inside;
 		bool started = (shuffle_order && random_folder_beside(file, forward));
-		if (!started) {
+		if (!started && device_state_folder_chaining()) {
 			chain_inside_pending = shuffle_inside;
 			started = play_folder_beside(file, forward);
 		}

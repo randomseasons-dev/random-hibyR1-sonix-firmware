@@ -173,6 +173,11 @@ void power_hold_screen_on(bool hold);
 // of the two letting go does not release the other.
 void power_hold_screen_for_view(bool hold);
 
+// R1 fork: "Always on" in the control centre. While on, the idle timer never
+// turns the screen off. Kept in memory only: a restart switches it off.
+void power_set_screen_always_on(bool on);
+bool power_screen_always_on(void);
+
 // Stops charging once the battery reaches `percent` (80..100; 100 means no
 // limit). Whether this can be enforced depends on the charger driver exposing
 // a control node -- power_charge_limit_supported() says whether it found one.

@@ -1374,6 +1374,8 @@ static uint32_t lyrics_tap_until;
 static int lyrics_pane_x;		// where the page rests
 static lv_obj_t *lyrics_view;
 static lv_obj_t *lyrics_note; // "no lyrics", in the middle of the column
+// R1 fork: the file whose words are being looked for on LRCLIB by themselves.
+static char lyrics_auto_path[1024];
 static lyrics_t lyrics_cur;
 static bool lyrics_loaded;		   // lyrics_cur belongs to lyrics_path, found or not
 static char lyrics_path[1024];	   // the file the view is for
@@ -1460,7 +1462,8 @@ static void lyrics_fill(void) {
 		return;
 	}
 	if (lyrics_cur.count == 0) {
-		lyrics_note_show("lyrics_none");
+		lyrics_note_show(lyrics_auto_path[0] && strcmp(lyrics_auto_path, lyrics_path) == 0 ? "lyrics_searching"
+																						   : "lyrics_none");
 		return;
 	}
 	lyrics_note_show(NULL);
@@ -1533,11 +1536,6 @@ static bool lyrics_on_screen(void) { return lyrics_pane && !lv_obj_is_hidden(lyr
 // wherever either half changes; the hold itself ignores a call that changes
 // nothing.
 static void lyrics_screen_hold_update(void) { power_hold_screen_for_view(sheet_open && lyrics_on_screen()); }
-
-// The words of the file playing are known before any swipe: on a track with
-// none the swipe asks to download them, and the page goes away by itself on
-// one.
-static bool lyrics_has_words(void) { return lyrics_loaded && lyrics_cur.count > 0; }
 
 // The lyrics of the file playing, read on a thread of their own as soon as it
 // starts: the tags of a FLAC are read whole, pictures included, and that is
@@ -1974,7 +1972,7 @@ static void lyrics_commit(bool on) {
 	device_state_t state;
 	device_state_get(&state);
 	lyrics_allowed = on && playing_local_file(&state);
-	lyrics_now = lyrics_allowed && lyrics_has_words();
+	lyrics_now = lyrics_allowed && lyrics_loaded;
 	if (lyrics_now) {
 		lyrics_slide_to(LYRICS_FULL);
 		lyrics_request(&state);
@@ -1988,7 +1986,7 @@ static void lyrics_commit(bool on) {
 // up if there are any and goes if there are none; one wanted and put away for
 // a track without words comes back on the first track that has some.
 static void lyrics_settle(void) {
-	bool now = lyrics_allowed && lyrics_has_words();
+	bool now = lyrics_allowed && lyrics_loaded;
 	if (now == lyrics_now || !lyrics_pane) {
 		return;
 	}
@@ -2219,19 +2217,32 @@ static void lyrics_search_run(void) {
 // ---------------------------------------------------------------------------
 // R1 fork: lyrics looked for by themselves
 //
-// With [lyrics] auto_fetch on, a local track found to have no words is looked
-// up on LRCLIB in the background, with no question and no toast, while Wi-Fi
-// is already connected (it is never switched on for this). A record is saved
-// only when its length matches the track's within two seconds
-// (lrclib_confident); then the words are read again in place, without
-// bringing the lyrics page in. A track is asked about once per session.
+// Always on. A local track found to have no words is looked up on LRCLIB in
+// the background, with no question and no toast, while Wi-Fi is already
+// connected (it is never switched on for this). A record is saved only when
+// its length matches the track's within two seconds (lrclib_confident); then
+// the words are read again in place.
+//
+// Each track is looked up once: when LRCLIB answers and nothing fits, the
+// file's path goes into a list on the card (one 64-bit hash per line) and it
+// is never looked up by itself again. A failed request (no answer, Wi-Fi gone)
+// is not written down, so the next play tries again. The button on the lyrics
+// page searches any track, listed or not.
 // ---------------------------------------------------------------------------
 
-#define LYRICS_AUTO_TRIED 128
+#define LYRICS_TRIED_FILE ".sonix_lyrics_tried"
+#define LYRICS_TRIED_MAX 100000
+
+typedef enum {
+	LYRICS_AUTO_FAILED = 0, // no answer: not written down
+	LYRICS_AUTO_NONE,		// answered, nothing fits: written down
+	LYRICS_AUTO_SAVED,
+} lyrics_auto_outcome_t;
 
 static bool lyrics_auto_busy;
-static uint32_t lyrics_auto_tried[LYRICS_AUTO_TRIED];
-static int lyrics_auto_tried_n, lyrics_auto_tried_next;
+static uint64_t *lyrics_tried;
+static int lyrics_tried_n, lyrics_tried_cap;
+static bool lyrics_tried_read;
 
 typedef struct {
 	char path[1024];
@@ -2239,42 +2250,112 @@ typedef struct {
 	char artist[256];
 	char album[256];
 	int duration;
-	bool saved;
+	lyrics_auto_outcome_t outcome;
 } lyrics_auto_t;
 
-static uint32_t lyrics_auto_hash(const char *s) {
-	uint32_t h = 2166136261u;
+static uint64_t lyrics_tried_hash(const char *s) {
+	uint64_t h = 14695981039346656037ull;
 	for (; *s; s++) {
 		h ^= (uint8_t)*s;
-		h *= 16777619u;
+		h *= 1099511628211ull;
 	}
 	return h;
 }
 
-static bool lyrics_auto_seen(const char *path) {
-	uint32_t h = lyrics_auto_hash(path);
-	for (int i = 0; i < lyrics_auto_tried_n; i++) {
-		if (lyrics_auto_tried[i] == h) {
+static bool lyrics_tried_file(char *out, size_t size) {
+	const char *root = playlist_card_root();
+	if (!root || !root[0]) {
+		return false;
+	}
+	int n = snprintf(out, size, "%s/%s", root, LYRICS_TRIED_FILE);
+	return n > 0 && (size_t)n < size;
+}
+
+static void lyrics_tried_add(uint64_t h) {
+	if (lyrics_tried_n >= LYRICS_TRIED_MAX) {
+		return;
+	}
+	if (lyrics_tried_n == lyrics_tried_cap) {
+		int cap = lyrics_tried_cap ? lyrics_tried_cap * 2 : 256;
+		uint64_t *grown = realloc(lyrics_tried, (size_t)cap * sizeof(*grown));
+		if (!grown) {
+			return;
+		}
+		lyrics_tried = grown;
+		lyrics_tried_cap = cap;
+	}
+	lyrics_tried[lyrics_tried_n++] = h;
+}
+
+// Read once, the first time it is asked; a line that is not a hash is skipped.
+static void lyrics_tried_load(void) {
+	if (lyrics_tried_read) {
+		return;
+	}
+	char path[600];
+	if (!lyrics_tried_file(path, sizeof(path))) {
+		return; // no card yet: asked again next time
+	}
+	lyrics_tried_read = true;
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		return;
+	}
+	char line[64];
+	while (fgets(line, sizeof(line), f)) {
+		char *end = NULL;
+		unsigned long long h = strtoull(line, &end, 16);
+		if (end != line && (*end == '\n' || *end == '\r' || *end == '\0')) {
+			lyrics_tried_add((uint64_t)h);
+		}
+	}
+	fclose(f);
+}
+
+static bool lyrics_tried_has(const char *track) {
+	lyrics_tried_load();
+	uint64_t h = lyrics_tried_hash(track);
+	for (int i = 0; i < lyrics_tried_n; i++) {
+		if (lyrics_tried[i] == h) {
 			return true;
 		}
 	}
-	lyrics_auto_tried[lyrics_auto_tried_next] = h;
-	lyrics_auto_tried_next = (lyrics_auto_tried_next + 1) % LYRICS_AUTO_TRIED;
-	if (lyrics_auto_tried_n < LYRICS_AUTO_TRIED) {
-		lyrics_auto_tried_n++;
-	}
 	return false;
+}
+
+static void lyrics_tried_mark(const char *track) {
+	if (lyrics_tried_has(track)) {
+		return;
+	}
+	uint64_t h = lyrics_tried_hash(track);
+	lyrics_tried_add(h);
+	char path[600];
+	if (!lyrics_tried_file(path, sizeof(path))) {
+		return;
+	}
+	FILE *f = fopen(path, "a");
+	if (!f) {
+		return;
+	}
+	fprintf(f, "%016llx\n", (unsigned long long)h);
+	fclose(f);
 }
 
 static void lyrics_auto_done(void *user) {
 	lyrics_auto_t *job = user;
 	lyrics_auto_busy = false;
-	if (job->saved) {
-		device_state_t state;
-		device_state_get(&state);
-		if (strcmp(state.current_file, job->path) == 0) {
+	lyrics_auto_path[0] = '\0';
+	if (job->outcome == LYRICS_AUTO_NONE) {
+		lyrics_tried_mark(job->path);
+	}
+	device_state_t state;
+	device_state_get(&state);
+	if (strcmp(state.current_file, job->path) == 0) {
+		if (job->outcome == LYRICS_AUTO_SAVED) {
 			lyrics_path[0] = '\0'; // read again, from the .lrc now beside the file
 			lyrics_request(&state);
+		} else if (strcmp(lyrics_path, job->path) == 0 && lyrics_loaded && lyrics_cur.count == 0) {
+			lyrics_fill(); // "looking" becomes "none"
 		}
 	}
 	free(job);
@@ -2284,9 +2365,16 @@ static void *lyrics_auto_worker(void *arg) {
 	lyrics_auto_t *job = arg;
 	lrclib_record_t *records = NULL;
 	int count = 0;
-	if (lrclib_search(job->title, job->artist, job->album, job->duration, &records, &count) == LRCLIB_OK) {
+	lrclib_result_t result = lrclib_search_strict(job->title, job->artist, job->album, job->duration, &records, &count);
+	if (result == LRCLIB_OK) {
 		int pick = lrclib_confident(records, count, job->duration);
-		job->saved = pick >= 0 && lrclib_save(job->path, records[pick].text);
+		if (pick < 0) {
+			job->outcome = LYRICS_AUTO_NONE;
+		} else if (lrclib_save(job->path, records[pick].text)) {
+			job->outcome = LYRICS_AUTO_SAVED;
+		}
+	} else if (result == LRCLIB_NOT_FOUND || result == LRCLIB_INSTRUMENTAL) {
+		job->outcome = LYRICS_AUTO_NONE;
 	}
 	lrclib_free(records, count);
 	if (!gui_post(lyrics_auto_done, job)) {
@@ -2297,15 +2385,12 @@ static void *lyrics_auto_worker(void *arg) {
 }
 
 static void lyrics_auto_maybe(const char *path) {
-	if (!path || !path[0] || lyrics_auto_busy || lyrics_fetching) {
-		return;
-	}
-	if (!config_get_bool("lyrics", "auto_fetch", false) || !lyrics_wifi_online()) {
+	if (!path || !path[0] || lyrics_auto_busy || lyrics_fetching || !lyrics_wifi_online()) {
 		return;
 	}
 	device_state_t state;
 	device_state_get(&state);
-	if (strcmp(state.current_file, path) != 0 || !playing_local_file(&state) || lyrics_auto_seen(path)) {
+	if (strcmp(state.current_file, path) != 0 || !playing_local_file(&state) || lyrics_tried_has(path)) {
 		return;
 	}
 
@@ -2338,12 +2423,10 @@ static void lyrics_auto_maybe(const char *path) {
 	}
 	pthread_detach(thread);
 	lyrics_auto_busy = true;
-}
-
-// The answer to the question below.
-static void lyrics_download_cb(void *user) {
-	(void)user;
-	lyrics_search_start();
+	snprintf(lyrics_auto_path, sizeof(lyrics_auto_path), "%s", job->path);
+	if (strcmp(lyrics_path, job->path) == 0 && lyrics_loaded && lyrics_cur.count == 0) {
+		lyrics_fill(); // "none" becomes "looking"
+	}
 }
 
 // The button over the words: other words for the same file, in their place.
@@ -2353,18 +2436,6 @@ static void lyrics_find_cb(lv_event_t *e) {
 		return;
 	}
 	lyrics_search_start();
-}
-
-// A swipe to the words of a file that has none.
-static void lyrics_offer_download(void) {
-	if (lyrics_fetching) {
-		toast_busy_dismissable("lyrics_downloading");
-		return;
-	}
-	if (lyrics_offer_wifi()) {
-		return;
-	}
-	confirm_show("lyrics_download_title", "lyrics_download_note", "lyrics_download", lyrics_download_cb, NULL);
 }
 
 // The swipe that pulls the page in (on the sleeve, right to left) or pushes it
@@ -2382,7 +2453,6 @@ static void lyrics_drag_cb(lv_event_t *e) {
 	static lv_point_t start;
 	static bool tracking;
 	static bool engaged;
-	static bool asking; // no words to pull in: the swipe offers to download them
 
 	bool opening = (bool)(uintptr_t)lv_event_get_user_data(e);
 	lv_event_code_t code = lv_event_get_code(e);
@@ -2393,7 +2463,6 @@ static void lyrics_drag_cb(lv_event_t *e) {
 
 	if (code == LV_EVENT_PRESSED) {
 		tracking = opening ? !lyrics_now && lyrics_available() && lyrics_loaded : lyrics_now;
-		asking = opening && !lyrics_has_words();
 		engaged = false;
 		lv_indev_get_point(indev, &start);
 		return;
@@ -2426,9 +2495,6 @@ static void lyrics_drag_cb(lv_event_t *e) {
 			}
 			engaged = true;
 			lyrics_swiped = true;
-			if (asking) {
-				return; // the sleeve stays: there is no page to bring
-			}
 			lv_anim_delete(lyrics_pane, lyrics_progress_exec);
 			lyrics_fade(false);
 			if (opening) {
@@ -2437,10 +2503,11 @@ static void lyrics_drag_cb(lv_event_t *e) {
 				device_state_get(&state);
 				lyrics_request(&state);
 				lyrics_follow(state.progress_current_secs);
+				// R1 fork: no words for this file: looked for now, once per file.
+				if (lyrics_loaded && lyrics_cur.count == 0) {
+					lyrics_auto_maybe(lyrics_path);
+				}
 			}
-		}
-		if (asking) {
-			return;
 		}
 		int32_t moved = (int32_t)dx * LYRICS_FULL / cover_box_w;
 		lyrics_progress_apply(opening ? -moved : LYRICS_FULL - moved);
@@ -2454,13 +2521,7 @@ static void lyrics_drag_cb(lv_event_t *e) {
 		}
 		engaged = false;
 		bool far = LV_ABS(dx) > cover_box_w / LYRICS_COMMIT_FRACTION;
-		if (asking) {
-			if (far) {
-				lyrics_offer_download();
-			}
-		} else {
-			lyrics_commit(opening ? far : !far);
-		}
+		lyrics_commit(opening ? far : !far);
 		// Cleared after this gesture's CLICKED has been seen, as for the sheet.
 		lv_async_call(lyrics_swiped_clear_cb, NULL);
 	}
@@ -3175,7 +3236,7 @@ static void update_layout(const device_state_t *state) {
 	if (!lyrics) {
 		lyrics_now = false;
 	} else if (same_file && lyrics_loaded) {
-		lyrics_now = lyrics_cur.count > 0;
+		lyrics_now = true; // R1 fork: up with or without words
 	}
 	apply_layout();
 	lyrics_request(state);

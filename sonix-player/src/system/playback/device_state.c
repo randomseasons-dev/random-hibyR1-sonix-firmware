@@ -1356,9 +1356,7 @@ static bool start_folder(const char *wanted, bool forward) {
 		char pick[512];
 		if (playlist_set_current(rand() % count) && playlist_current_path(pick, sizeof(pick))) {
 			const char *slash = strrchr(pick, '/');
-			char selected[256];
-			snprintf(selected, sizeof(selected), "%s", slash ? slash + 1 : pick);
-			playlist_load_folder(wanted, selected);
+			playlist_load_folder(wanted, slash ? slash + 1 : pick);
 		}
 	} else if (!forward && count > 0) {
 		playlist_set_current(count - 1);

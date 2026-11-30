@@ -36,6 +36,7 @@
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/library/library.h"
+#include "src/system/library/lyricsbatch.h"
 #include "src/system/library/metadata.h"
 
 lv_obj_t *musicsettings_screen;
@@ -1102,6 +1103,18 @@ static void folder_chain_cb(lv_event_t *e) {
 	device_state_set_folder_chaining(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+// R1 fork: the two shuffles of the chaining.
+static lv_obj_t *shuffle_albums_switch;
+static lv_obj_t *shuffle_inside_switch;
+
+static void shuffle_albums_cb(lv_event_t *e) {
+	device_state_set_shuffle_albums(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
+static void shuffle_inside_cb(lv_event_t *e) {
+	device_state_set_shuffle_inside(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 // The dim paragraph under a toggle that needs one.
 static lv_obj_t *option_note(lv_obj_t *parent, const char *text) {
 	lv_obj_t *note = lv_label_create(parent);
@@ -1111,6 +1124,81 @@ static lv_obj_t *option_note(lv_obj_t *parent, const char *text) {
 	lv_obj_set_style_text_font(note, &font_ui_22, 0);
 	lv_label_set_text(note, tr(text));
 	return note;
+}
+
+// ---------------------------------------------------------------------------
+// R1 fork: lyrics
+//
+// The switch for looking up the words of a track with none as it plays
+// (player.c, [lyrics] auto_fetch), and the run over the whole library
+// (lyricsbatch.h), started and stopped from one row, with its progress in the
+// note under it while it runs.
+// ---------------------------------------------------------------------------
+
+static lv_obj_t *lyrics_auto_switch;
+static lv_obj_t *lyrics_batch_note;
+static lv_timer_t *lyrics_batch_timer;
+
+static void lyrics_auto_cb(lv_event_t *e) {
+	config_set_bool("lyrics", "auto_fetch", lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+	config_save();
+}
+
+static void lyrics_batch_refresh(void) {
+	if (!lyrics_batch_note) {
+		return;
+	}
+	lyricsbatch_status_t s;
+	lyricsbatch_get(&s);
+	if (s.running) {
+		lv_label_set_text_fmt(lyrics_batch_note, tr("musicsettings_fetch_lyrics_running"), s.done, s.total, s.saved);
+	} else if (s.total > 0) {
+		const char *tag = s.no_wifi			  ? "musicsettings_fetch_lyrics_no_wifi"
+						  : s.done < s.total ? "musicsettings_fetch_lyrics_stopped"
+											  : "musicsettings_fetch_lyrics_done";
+		lv_label_set_text_fmt(lyrics_batch_note, tr(tag), s.saved, s.not_found);
+	} else {
+		lv_label_set_text(lyrics_batch_note, tr("musicsettings_fetch_lyrics_note"));
+	}
+}
+
+static void lyrics_batch_tick_cb(lv_timer_t *t) {
+	(void)t;
+	lyrics_batch_refresh();
+	lyricsbatch_status_t s;
+	lyricsbatch_get(&s);
+	if (!s.running && lyrics_batch_timer) {
+		lv_timer_delete(lyrics_batch_timer);
+		lyrics_batch_timer = NULL;
+	}
+}
+
+static void lyrics_batch_cb(lv_event_t *e) {
+	(void)e;
+	lyricsbatch_status_t s;
+	lyricsbatch_get(&s);
+	if (s.running) {
+		lyricsbatch_stop();
+	} else if (!lyricsbatch_start()) {
+		lv_label_set_text(lyrics_batch_note, tr("musicsettings_fetch_lyrics_needs_wifi"));
+		return;
+	}
+	if (!lyrics_batch_timer) {
+		lyrics_batch_timer = lv_timer_create(lyrics_batch_tick_cb, 1000, NULL);
+	}
+	lyrics_batch_refresh();
+}
+
+static void build_lyrics_rows(lv_obj_t *container) {
+	settingsrow_heading(container, "musicsettings_section_lyrics");
+	settingsrow_toggle(container, "musicsettings_lyrics_auto", &lyrics_auto_switch, lyrics_auto_cb);
+	option_note(container, "musicsettings_lyrics_auto_note");
+	if (config_get_bool("lyrics", "auto_fetch", false)) {
+		lv_obj_add_state(lyrics_auto_switch, LV_STATE_CHECKED);
+	}
+	settingsrow_action(container, "musicsettings_fetch_lyrics", lyrics_batch_cb, NULL);
+	lyrics_batch_note = option_note(container, "musicsettings_fetch_lyrics_note");
+	lyrics_batch_refresh();
 }
 
 // ---------------------------------------------------------------------------
@@ -1723,6 +1811,18 @@ static void build_playback_page(gui_config_t *cfg) {
 		lv_obj_add_state(folder_chain_switch, LV_STATE_CHECKED);
 	}
 
+	// R1 fork: what the two above pick next, and in what order inside it.
+	settingsrow_toggle(container, "musicsettings_shuffle_albums", &shuffle_albums_switch, shuffle_albums_cb);
+	option_note(container, "musicsettings_shuffle_albums_note");
+	if (device_state_shuffle_albums()) {
+		lv_obj_add_state(shuffle_albums_switch, LV_STATE_CHECKED);
+	}
+	settingsrow_toggle(container, "musicsettings_shuffle_inside", &shuffle_inside_switch, shuffle_inside_cb);
+	option_note(container, "musicsettings_shuffle_inside_note");
+	if (device_state_shuffle_inside()) {
+		lv_obj_add_state(shuffle_inside_switch, LV_STATE_CHECKED);
+	}
+
 	// What survives the power switch: the loaded track and the volume level.
 	settingsrow_toggle(container, "musicsettings_remember_track", &remember_track_switch, remember_track_cb);
 	if (config_get_int("player", "remember_track", 0)) {
@@ -1913,6 +2013,8 @@ void musicsettings_init(gui_config_t *cfg) {
 
 	build_fade_page(cfg);
 	fade_row = settingsrow_add(container, "musicsettings_crossfade_gapless", NULL, switch_screen_cb, fade_screen);
+
+	build_lyrics_rows(container); // R1 fork
 
 	settingsrow_heading(container, "musicsettings_section_sound");
 	// First: while it is on, nothing under it acts on the sound.

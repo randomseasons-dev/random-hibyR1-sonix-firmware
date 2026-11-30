@@ -50,6 +50,8 @@ static lv_obj_t *key_lock_switch;
 static lv_obj_t *standby_switch, *standby_value, *standby_slider, *standby_card;
 static lv_obj_t *charge_note;
 static lv_obj_t *axp_limit_switch, *axp_current_switch; // the R1's two, instead of the slider
+// R1 fork: the two steps under the charge limit switch.
+static lv_obj_t *axp_limit_pills, *axp_pill_80, *axp_pill_90;
 
 // --- reading the saved values ---
 
@@ -107,8 +109,7 @@ void powersettings_apply(void) {
 			config_save();
 		}
 		power_set_charge_limit(100);
-		axpcharge_set(config_get_bool("power", "charge_limit_80", false),
-					  config_get_bool("power", "charge_500ma", false));
+		axpcharge_set(axpcharge_config_limit(), config_get_bool("power", "charge_500ma", true));
 	} else {
 		power_set_charge_limit(CHARGE_LIMIT_MIN + (charge_index() * CHARGE_LIMIT_STEP));
 	}
@@ -134,8 +135,12 @@ static void refresh_labels(void) {
 		lv_label_set_text_fmt(charge_value, "%d%%", CHARGE_LIMIT_MIN + (charge_index() * CHARGE_LIMIT_STEP));
 	}
 	if (axp_limit_switch) {
-		set_checked(axp_limit_switch, config_get_bool("power", "charge_limit_80", false));
-		set_checked(axp_current_switch, config_get_bool("power", "charge_500ma", false));
+		int limit = axpcharge_config_limit();
+		set_checked(axp_limit_switch, limit != 0);
+		lv_obj_set_hidden(axp_limit_pills, limit == 0);
+		settingsrow_pill_active(axp_pill_80, limit == 80);
+		settingsrow_pill_active(axp_pill_90, limit == 90);
+		set_checked(axp_current_switch, config_get_bool("power", "charge_500ma", true));
 	}
 	lv_label_set_text(auto_off_value, tr(AUTO_OFF[auto_off_index()].label));
 
@@ -200,6 +205,15 @@ static void charge_changed_cb(lv_event_t *e) {
 static void axp_limit_toggled_cb(lv_event_t *e) {
 	(void)e;
 	config_set_bool("power", "charge_limit_80", lv_obj_has_state(axp_limit_switch, LV_STATE_CHECKED));
+	config_save();
+	powersettings_apply();
+	refresh_labels();
+}
+
+// R1 fork: 80% (4.20 V) or 90% (4.35 V).
+static void axp_step_pick_cb(lv_event_t *e) {
+	int step = (int)(intptr_t)lv_event_get_user_data(e);
+	config_set_int("power", "charge_limit_step", step == 90 ? 90 : 80);
 	config_save();
 	powersettings_apply();
 	refresh_labels();
@@ -298,7 +312,11 @@ void powersettings_init(gui_config_t *cfg) {
 	// everywhere else.
 	bool pmic = axpcharge_applies();
 	if (pmic) {
-		settingsrow_toggle(container, "power_charge_limit_80", &axp_limit_switch, axp_limit_toggled_cb);
+		// R1 fork: a switch with the two steps under it, on at 80% by default.
+		settingsrow_toggle_pills(container, "power_charge_limit", axp_limit_toggled_cb, &axp_limit_switch,
+								 &axp_limit_pills);
+		axp_pill_80 = settingsrow_pill_text(axp_limit_pills, "80%", 80, axp_step_pick_cb);
+		axp_pill_90 = settingsrow_pill_text(axp_limit_pills, "90%", 90, axp_step_pick_cb);
 		lv_obj_t *limit_note = lv_label_create(container);
 		lv_label_set_long_mode(limit_note, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(limit_note, lv_pct(100));
@@ -350,4 +368,8 @@ void powersettings_init(gui_config_t *cfg) {
 	// standby option, which lives in led.c rather than power.c.
 	powersettings_apply();
 	refresh_labels();
+	// R1 fork: the 80% / 90% pills are hand-painted in the accent colour.
+	if (pmic) {
+		theme_register_refresh(refresh_labels);
+	}
 }

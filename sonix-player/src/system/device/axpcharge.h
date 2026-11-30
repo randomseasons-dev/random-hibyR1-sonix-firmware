@@ -9,9 +9,11 @@
 // this player there are two switches instead, both written to the PMIC over
 // I2C (bus 0, address 0x34):
 //
-//   * the charge limit: target voltage 4.20 V instead of the stock 4.40 V
-//     (REG64h). The charge tapers off and ends on its own at the lower
-//     ceiling, around 80%; the charger itself is never switched off.
+//   * the charge limit: target voltage 4.20 V ("80%") or 4.35 V ("90%")
+//     instead of the stock 4.40 V (REG64h). The charge tapers off and ends on
+//     its own at the lower ceiling; the percentages are approximate. The
+//     charger itself is never switched off, and the cap is never set above
+//     the voltage the charger was found at.
 //   * the current limit: charge current at most 500 mA (REG62h). Never raises
 //     a current that is already lower.
 //
@@ -25,7 +27,13 @@ bool axpcharge_applies(void);
 
 // Applies both switches at once. Does nothing where axpcharge_applies() is
 // false.
-void axpcharge_set(bool limit_voltage, bool limit_current);
+// R1 fork: the charge limit the settings hold, as axpcharge_set() takes it:
+// 0 when it is off, otherwise 80 or 90. On by default, at 80.
+int axpcharge_config_limit(void);
+
+// R1 fork: `limit_percent` 80 or 90 caps the charge voltage, any other value
+// is no cap.
+void axpcharge_set(int limit_percent, bool limit_current);
 
 // Re-asserts the switches, at most every few seconds. Called from the power
 // tick.

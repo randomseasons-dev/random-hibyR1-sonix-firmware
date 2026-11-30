@@ -1018,6 +1018,11 @@ static uint8_t parse_list(const char *saved, uint8_t *out, uint8_t cap, bool *pl
 // has no business writing to the card.
 #define QP_LAYOUT_VERSION 4
 
+// R1 fork: the buttons of the features taken out of this build.
+static bool button_removed(quickpanel_button_t b) {
+	return b == QP_BTN_AIRPLAY || b == QP_BTN_SONIXLINK || b == QP_BTN_WIFI_TRANSFER;
+}
+
 static void order_load(void) {
 	if (order_loaded) {
 		return;
@@ -1102,6 +1107,22 @@ static void order_load(void) {
 			hidden[hidden_n++] = line[i];
 		}
 	}
+
+	// R1 fork: AirPlay, SonixLink and Wi-Fi transfer are removed. Their place in
+	// the grid becomes an empty one and they leave the list of unused buttons,
+	// so neither the panel nor its settings page offers them.
+	for (int i = 0; i < QP_SLOT_COUNT; i++) {
+		if (slots[i] < QP_BTN_COUNT && button_removed((quickpanel_button_t)slots[i])) {
+			slots[i] = QP_BTN_NONE;
+		}
+	}
+	int kept = 0;
+	for (int i = 0; i < hidden_n; i++) {
+		if (!button_removed((quickpanel_button_t)hidden[i])) {
+			hidden[kept++] = hidden[i];
+		}
+	}
+	hidden_n = (uint8_t)kept;
 }
 
 // Writes `count` names from `items` under `key`, "-" for an empty place.
@@ -1206,6 +1227,13 @@ static void order_apply(void) {
 	}
 	for (int i = 0; i < hidden_n; i++) {
 		lv_obj_t *btn = button_widget((quickpanel_button_t)hidden[i]);
+		if (btn) {
+			lv_obj_set_hidden(btn, true);
+		}
+	}
+	// The removed ones are in neither list, so nothing above hides them.
+	for (int i = 0; i < QP_BTN_COUNT; i++) {
+		lv_obj_t *btn = button_removed((quickpanel_button_t)i) ? button_widget((quickpanel_button_t)i) : NULL;
 		if (btn) {
 			lv_obj_set_hidden(btn, true);
 		}

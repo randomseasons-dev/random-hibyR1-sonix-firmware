@@ -18,15 +18,12 @@ void wireless_init(gui_config_t *cfg) {
 	const grid_entry_t entries[] = {
 		{"wi_fi", &icon_menu_wifi_settings, &wifisettings_screen, NULL},
 		{"bluetooth", &icon_menu_bluetooth, &btsettings_screen, NULL},
-		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
-		{"transfer", &icon_menu_wifi_transfer, &wifitransfer_screen, NULL},
-		{"sonixlink", &icon_menu_sonixlink, &sonixlink_screen, NULL},
+		// R1 fork: AirPlay, Wi-Fi transfer and SonixLink are removed.
 		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
 	};
 
 	// Two columns and three rows' worth of tile, like the Music section, so a
-	// tile here is exactly the size of a tile there. Six entries fill the grid
-	// exactly.
+	// tile here is exactly the size of a tile there.
 	gridpage_build(wireless_screen, cfg, entries, (int)(sizeof(entries) / sizeof(entries[0])), 2, 3, true);
 
 	settingsrow_title(wireless_screen, cfg, "wireless");

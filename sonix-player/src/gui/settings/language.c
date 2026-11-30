@@ -238,6 +238,19 @@ bool language_needed(void) {
 }
 
 void language_show_first_boot(void) {
+	// R1 fork: English only. The question is answered without being asked:
+	// the same steps as its confirm button, English written down, then on to
+	// the clock.
+	if (lang_set(LANG_FIRST_BOOT)) {
+		config_set("ui", "language", LANG_FIRST_BOOT);
+		config_save();
+	}
+	power_notify_activity();
+	if (timeset_needed()) {
+		setupwifi_show();
+	}
+	return;
+
 	if (!panel) {
 		return;
 	}

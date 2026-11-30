@@ -2,6 +2,7 @@
 #define LRCLIB_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 // Lyrics from LRCLIB (lrclib.net), the free database of timed lyrics: a search
 // by the tags of a track, and the one picked saved as an .lrc file beside it,
@@ -34,6 +35,22 @@ typedef struct {
 lrclib_result_t lrclib_search(const char *title, const char *artist, const char *album, int duration_secs, lrclib_record_t **records, int *count);
 
 void lrclib_free(lrclib_record_t *records, int count);
+
+// R1 fork: the song's bare name -- "(feat. X)", "[2011 Remaster]", " - Live"
+// and a track number in front taken off -- and the first of several artists.
+// lrclib_search() already asks again with both when the tags find nothing.
+void lrclib_clean_title(const char *in, char *out, size_t size);
+void lrclib_first_artist(const char *in, char *out, size_t size);
+
+// R1 fork: title and artist from a file named "Artist - Title.ext" (a track
+// number in front is allowed), for a file whose tags have neither. False when
+// the name is not of that shape.
+bool lrclib_names_from_path(const char *path, char *title, size_t title_size, char *artist, size_t artist_size);
+
+// R1 fork: the record that may be saved without asking: the first whose length
+// is within two seconds of the track's, a timed one before a plain one. -1
+// when there is none, or when the track's length is not known.
+int lrclib_confident(const lrclib_record_t *records, int count, int duration_secs);
 
 // Writes `text` as "<the track's file name>.lrc" beside `path`. False when the
 // card would not take it.

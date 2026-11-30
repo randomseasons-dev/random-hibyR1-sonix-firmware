@@ -3145,7 +3145,9 @@ void sonixlink_init(void) {
 	}
 
 	pthread_mutex_lock(&lock);
-	enabled = config_get_int("wireless", "sonixlink", 0) != 0;
+	// R1 fork: SonixLink is removed, so it never starts, whatever an older
+	// config file says. Both of its servers wait on this flag.
+	enabled = false;
 	pthread_mutex_unlock(&lock);
 	verbose = config_get_int("wireless", "sonixlink_log", 0) != 0;
 

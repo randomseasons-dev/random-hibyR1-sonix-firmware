@@ -467,7 +467,7 @@ static void build_keyboard_page(gui_config_t *cfg) {
 	// Which alphabets the keyboard can be laid out in, above the shape of the
 	// keys: the letters matter more than whether they come ten to a row or
 	// three to a key.
-	settingsrow_add(container, "keyboard_layout", NULL, switch_screen_cb, kblayoutpage_screen);
+	// R1 fork: English only, so there is no keyboard layout row.
 
 	// Keyboard type: the two pills on a card, like the MSEB radius control.
 	lv_obj_t *kb_card = lv_obj_create(container);
@@ -547,7 +547,7 @@ void settings_init(gui_config_t *cfg) {
 	settingsrow_heading(container, "settings_section_personal");
 	settingsrow_add(container, "appearance", NULL, switch_screen_cb, appearance_screen);
 	settingsrow_add(container, "settings_screen", NULL, switch_screen_cb, screensettings_screen);
-	language_bind_menu_row(settingsrow_add(container, "language", NULL, switch_screen_cb, language_screen));
+	// R1 fork: English only, so there is no Language row.
 
 	settingsrow_heading(container, "settings_section_controls");
 	settingsrow_add(container, "settings_keys", NULL, switch_screen_cb, othersettings_screen);

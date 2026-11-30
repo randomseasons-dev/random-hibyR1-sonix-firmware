@@ -1488,6 +1488,8 @@ typedef struct {
 
 static void lyrics_settle(void);
 
+static void lyrics_auto_maybe(const char *path);
+
 static void lyrics_arrived(void *user) {
 	lyrics_job_t *job = user;
 	if (job->generation == lyrics_generation && strcmp(job->path, lyrics_path) == 0) {
@@ -1496,6 +1498,10 @@ static void lyrics_arrived(void *user) {
 		lyrics_loaded = true;
 		lyrics_fill();
 		lyrics_settle();
+		// R1 fork: a track with no words: look for them, if that is switched on.
+		if (lyrics_cur.count == 0) {
+			lyrics_auto_maybe(job->path);
+		}
 	} else {
 		lyrics_free(&job->lyrics);
 	}
@@ -2193,6 +2199,10 @@ static void lyrics_search_run(void) {
 	snprintf(job->artist, sizeof(job->artist), "%s", state.metadata.artist[0] ? state.metadata.artist : state.metadata.album_artist);
 	snprintf(job->album, sizeof(job->album), "%s", state.metadata.album);
 	job->duration = (int)(state.progress_total_secs + 0.5);
+	// R1 fork: no title or artist in the tags: "Artist - Title" from the name.
+	if (!job->title[0] || !job->artist[0]) {
+		lrclib_names_from_path(job->path, job->title, sizeof(job->title), job->artist, sizeof(job->artist));
+	}
 
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, lyrics_fetch_worker, job) != 0) {
@@ -2204,6 +2214,130 @@ static void lyrics_search_run(void) {
 	// A tap puts the spinner away while LRCLIB is asked again after a failure;
 	// the list still opens when the answer comes.
 	toast_busy_dismissable("lyrics_downloading");
+}
+
+// ---------------------------------------------------------------------------
+// R1 fork: lyrics looked for by themselves
+//
+// With [lyrics] auto_fetch on, a local track found to have no words is looked
+// up on LRCLIB in the background, with no question and no toast, while Wi-Fi
+// is already connected (it is never switched on for this). A record is saved
+// only when its length matches the track's within two seconds
+// (lrclib_confident); then the words are read again in place, without
+// bringing the lyrics page in. A track is asked about once per session.
+// ---------------------------------------------------------------------------
+
+#define LYRICS_AUTO_TRIED 128
+
+static bool lyrics_auto_busy;
+static uint32_t lyrics_auto_tried[LYRICS_AUTO_TRIED];
+static int lyrics_auto_tried_n, lyrics_auto_tried_next;
+
+typedef struct {
+	char path[1024];
+	char title[256];
+	char artist[256];
+	char album[256];
+	int duration;
+	bool saved;
+} lyrics_auto_t;
+
+static uint32_t lyrics_auto_hash(const char *s) {
+	uint32_t h = 2166136261u;
+	for (; *s; s++) {
+		h ^= (uint8_t)*s;
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static bool lyrics_auto_seen(const char *path) {
+	uint32_t h = lyrics_auto_hash(path);
+	for (int i = 0; i < lyrics_auto_tried_n; i++) {
+		if (lyrics_auto_tried[i] == h) {
+			return true;
+		}
+	}
+	lyrics_auto_tried[lyrics_auto_tried_next] = h;
+	lyrics_auto_tried_next = (lyrics_auto_tried_next + 1) % LYRICS_AUTO_TRIED;
+	if (lyrics_auto_tried_n < LYRICS_AUTO_TRIED) {
+		lyrics_auto_tried_n++;
+	}
+	return false;
+}
+
+static void lyrics_auto_done(void *user) {
+	lyrics_auto_t *job = user;
+	lyrics_auto_busy = false;
+	if (job->saved) {
+		device_state_t state;
+		device_state_get(&state);
+		if (strcmp(state.current_file, job->path) == 0) {
+			lyrics_path[0] = '\0'; // read again, from the .lrc now beside the file
+			lyrics_request(&state);
+		}
+	}
+	free(job);
+}
+
+static void *lyrics_auto_worker(void *arg) {
+	lyrics_auto_t *job = arg;
+	lrclib_record_t *records = NULL;
+	int count = 0;
+	if (lrclib_search(job->title, job->artist, job->album, job->duration, &records, &count) == LRCLIB_OK) {
+		int pick = lrclib_confident(records, count, job->duration);
+		job->saved = pick >= 0 && lrclib_save(job->path, records[pick].text);
+	}
+	lrclib_free(records, count);
+	if (!gui_post(lyrics_auto_done, job)) {
+		free(job);
+		lyrics_auto_busy = false;
+	}
+	return NULL;
+}
+
+static void lyrics_auto_maybe(const char *path) {
+	if (!path || !path[0] || lyrics_auto_busy || lyrics_fetching) {
+		return;
+	}
+	if (!config_get_bool("lyrics", "auto_fetch", false) || !lyrics_wifi_online()) {
+		return;
+	}
+	device_state_t state;
+	device_state_get(&state);
+	if (strcmp(state.current_file, path) != 0 || !playing_local_file(&state) || lyrics_auto_seen(path)) {
+		return;
+	}
+
+	lyrics_auto_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	snprintf(job->path, sizeof(job->path), "%s", path);
+	snprintf(job->title, sizeof(job->title), "%s", state.metadata.title);
+	snprintf(job->artist, sizeof(job->artist), "%s",
+			 state.metadata.artist[0] ? state.metadata.artist : state.metadata.album_artist);
+	snprintf(job->album, sizeof(job->album), "%s", state.metadata.album);
+	if (!job->title[0] || !job->artist[0]) {
+		lrclib_names_from_path(path, job->title, sizeof(job->title), job->artist, sizeof(job->artist));
+	}
+	job->duration = (int)(state.progress_total_secs + 0.5);
+	if (job->duration <= 0) {
+		long indexed = library_track_duration(path);
+		job->duration = indexed > 0 ? (int)indexed : 0;
+	}
+	if (!job->title[0] || !job->artist[0] || job->duration <= 0) {
+		free(job); // nothing to search with, or no length to trust a match by
+		return;
+	}
+
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, lyrics_auto_worker, job) != 0) {
+		free(job);
+		return;
+	}
+	pthread_detach(thread);
+	lyrics_auto_busy = true;
 }
 
 // The answer to the question below.

@@ -49,6 +49,191 @@ static bool build_free_query(char *out, size_t size, const char *title, const ch
 	return n > 0 && (size_t)n < size;
 }
 
+// ---------------------------------------------------------------------------
+// R1 fork: smart names
+//
+// Tags often carry more than the song's name: "(feat. X)", "[2011 Remaster]",
+// " - Live", a track number. LRCLIB files records under the bare name, so
+// when a search with the tags as they are finds nothing, it is asked again
+// with those taken off -- and with the first artist only.
+// ---------------------------------------------------------------------------
+
+static bool word_in(const char *text, size_t len, const char *word) {
+	size_t w = strlen(word);
+	for (size_t i = 0; i + w <= len; i++) {
+		if (strncasecmp(text + i, word, w) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Words that mark a bracket or a " - " tail as an extra rather than the name.
+static bool is_extra(const char *text, size_t len) {
+	static const char *const extras[] = {
+		"feat", "ft.", "featuring", "remaster", "live", "version", "edit", "mono", "stereo", "deluxe",
+		"bonus", "explicit", "clean", "radio", "acoustic", "demo", "single", "extended", "instrumental",
+	};
+	for (size_t i = 0; i < sizeof(extras) / sizeof(extras[0]); i++) {
+		if (word_in(text, len, extras[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void trim(char *s) {
+	size_t len = strlen(s);
+	while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '-' || s[len - 1] == '_')) {
+		s[--len] = '\0';
+	}
+	size_t lead = 0;
+	while (s[lead] == ' ') {
+		lead++;
+	}
+	if (lead) {
+		memmove(s, s + lead, strlen(s + lead) + 1);
+	}
+}
+
+// A track number in front: "01. Name", "01 - Name", "01-Name". Only with one
+// of those marks after the digits, so "1999" or "22 Acacia Avenue" keep theirs.
+static void strip_track_number(char *buf) {
+	size_t d = 0;
+	while (d < 3 && buf[d] >= '0' && buf[d] <= '9') {
+		d++;
+	}
+	if (d == 0) {
+		return;
+	}
+	const char *rest = buf + d;
+	size_t skip = 0;
+	if (rest[0] == '.' || rest[0] == '-') {
+		skip = 1;
+	} else if (strncmp(rest, " - ", 3) == 0) {
+		skip = 3;
+	}
+	if (skip && rest[skip]) {
+		memmove(buf, rest + skip, strlen(rest + skip) + 1);
+		trim(buf);
+	}
+}
+
+void lrclib_clean_title(const char *in, char *out, size_t size) {
+	if (!out || size == 0) {
+		return;
+	}
+	out[0] = '\0';
+	if (!in) {
+		return;
+	}
+	char buf[512];
+	size_t n = 0;
+	// Brackets whose words mark an extra are dropped, the rest kept.
+	for (size_t i = 0; in[i] && n + 1 < sizeof(buf); i++) {
+		char open = in[i];
+		char close = open == '(' ? ')' : open == '[' ? ']' : open == '{' ? '}' : 0;
+		if (close) {
+			const char *end = strchr(in + i + 1, close);
+			if (end && is_extra(in + i + 1, (size_t)(end - (in + i + 1)))) {
+				i = (size_t)(end - in);
+				continue;
+			}
+		}
+		buf[n++] = in[i];
+	}
+	buf[n] = '\0';
+
+	// " feat. X" with no bracket: everything from there on goes.
+	static const char *const feats[] = {" feat. ", " feat ", " ft. ", " featuring "};
+	for (size_t i = 0; i < sizeof(feats) / sizeof(feats[0]); i++) {
+		for (char *p = buf; *p; p++) {
+			if (strncasecmp(p, feats[i], strlen(feats[i])) == 0) {
+				*p = '\0';
+				break;
+			}
+		}
+	}
+
+	// " - Remastered 2011", " - Live at ...": a tail of extras goes.
+	char *dash = strstr(buf, " - ");
+	if (dash && is_extra(dash + 3, strlen(dash + 3))) {
+		*dash = '\0';
+	}
+
+	strip_track_number(buf);
+	trim(buf);
+	snprintf(out, size, "%s", buf[0] ? buf : in);
+}
+
+void lrclib_first_artist(const char *in, char *out, size_t size) {
+	if (!out || size == 0) {
+		return;
+	}
+	snprintf(out, size, "%s", in ? in : "");
+	static const char *const marks[] = {" & ", ", ", "; ", " / ", " feat. ", " feat ", " ft. ", " featuring ", " x ", " and "};
+	for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
+		for (char *p = out; *p; p++) {
+			if (strncasecmp(p, marks[i], strlen(marks[i])) == 0) {
+				*p = '\0';
+				break;
+			}
+		}
+	}
+	trim(out);
+	if (!out[0]) {
+		snprintf(out, size, "%s", in ? in : "");
+	}
+}
+
+bool lrclib_names_from_path(const char *path, char *title, size_t title_size, char *artist, size_t artist_size) {
+	if (!path || !title || !artist || title_size == 0 || artist_size == 0) {
+		return false;
+	}
+	const char *slash = strrchr(path, '/');
+	const char *base = slash ? slash + 1 : path;
+	char stem[512];
+	snprintf(stem, sizeof(stem), "%s", base);
+	char *dot = strrchr(stem, '.');
+	if (dot && dot != stem) {
+		*dot = '\0';
+	}
+	// "Artist - Title", after any track number in front. Split first, so a
+	// title such as "Live Forever" is not taken for a " - Live" tail.
+	strip_track_number(stem);
+	char *sep = strstr(stem, " - ");
+	if (!sep) {
+		return false;
+	}
+	*sep = '\0';
+	snprintf(artist, artist_size, "%s", stem);
+	lrclib_clean_title(sep + 3, title, title_size);
+	trim(artist);
+	trim(title);
+	return artist[0] && title[0];
+}
+
+int lrclib_confident(const lrclib_record_t *records, int count, int duration_secs) {
+	if (!records || count <= 0 || duration_secs <= 0) {
+		return -1;
+	}
+	// The list is ranked: the first within the slack is the one to keep, a
+	// timed one before a plain one where both are.
+	int plain = -1;
+	for (int i = 0; i < count; i++) {
+		if (records[i].duration <= 0 || abs(records[i].duration - duration_secs) > LRCLIB_DURATION_SLACK) {
+			continue;
+		}
+		if (records[i].synced) {
+			return i;
+		}
+		if (plain < 0) {
+			plain = i;
+		}
+	}
+	return plain;
+}
+
 // A string field of a record, copied out whole; NULL when it is missing, null
 // or empty.
 static char *record_text(const json_doc_t *doc, int record, const char *key) {
@@ -192,7 +377,20 @@ lrclib_result_t lrclib_search(const char *title, const char *artist, const char 
 	int found = 0;
 	bool instrumental = false;
 	lrclib_result_t result = search(query, LRCLIB_ATTEMPTS, LRCLIB_TIMEOUT_SECS, &list, &found, &instrumental);
-	if (result == LRCLIB_NOT_FOUND && found == 0 && build_free_query(query, sizeof(query), title, artist)) {
+
+	// R1 fork: nothing under the tags as they are: the bare name and the first
+	// artist, when that is something else.
+	char clean_title[512], clean_artist[512];
+	lrclib_clean_title(title, clean_title, sizeof(clean_title));
+	lrclib_first_artist(artist, clean_artist, sizeof(clean_artist));
+	bool cleaner = strcmp(clean_title, title) != 0 || strcmp(clean_artist, artist) != 0;
+	if (result == LRCLIB_NOT_FOUND && found == 0 && cleaner &&
+		build_query(query, sizeof(query), clean_title, clean_artist)) {
+		search(query, LRCLIB_FREE_ATTEMPTS, LRCLIB_TIMEOUT_SECS, &list, &found, &instrumental);
+	}
+
+	if (result == LRCLIB_NOT_FOUND && found == 0 &&
+		build_free_query(query, sizeof(query), clean_title, clean_artist)) {
 		// LRCLIB has already said it has nothing under these tags: a free-text
 		// search that does not answer leaves that as the answer, rather than
 		// reporting LRCLIB as unreachable. What it does find is in `found`.

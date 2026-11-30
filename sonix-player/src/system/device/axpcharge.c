@@ -10,6 +10,13 @@
 
 #define MP2731_NODE "/sys/class/power_supply/mp2731-charger"
 
+int axpcharge_config_limit(void) {
+	if (!config_get_bool("power", "charge_limit_80", true)) {
+		return 0;
+	}
+	return config_get_int("power", "charge_limit_step", 80) == 90 ? 90 : 80;
+}
+
 bool axpcharge_applies(void) {
 	static int answer = -1;
 	if (answer < 0) {
@@ -22,8 +29,8 @@ bool axpcharge_applies(void) {
 #ifdef HOST_BUILD
 
 // The simulator has no PMIC: the switches are shown and saved, nothing more.
-void axpcharge_set(bool limit_voltage, bool limit_current) {
-	(void)limit_voltage;
+void axpcharge_set(int limit_percent, bool limit_current) {
+	(void)limit_percent;
 	(void)limit_current;
 }
 void axpcharge_tick(void) {}
@@ -64,7 +71,8 @@ bool axpcharge_reg_write(uint8_t reg, uint8_t value) {
 // charge_voltage_limit=4400, which the driver writes here at every boot.
 #define AXP_REG_VOLTAGE 0x64
 #define AXP_VOLTAGE_MASK 0x07u
-#define AXP_VOLTAGE_CAP 3u
+#define AXP_VOLTAGE_CAP 3u	// 4.20 V, the "80%" step
+#define AXP_VOLTAGE_CAP_90 4u // 4.35 V, the "90%" step (R1 fork)
 #define AXP_VOLTAGE_STOCK 5u
 
 // How often the tick re-asserts the switches, and retries after a failure.
@@ -75,7 +83,10 @@ bool axpcharge_reg_write(uint8_t reg, uint8_t value) {
 #define CURRENT_KEY "axp_charge_current"
 
 static bool configured;
-static bool want_voltage, want_current;
+static bool want_current;
+// R1 fork: the REG64h value the cap asks for, 0 for no cap. Only ever
+// AXP_VOLTAGE_CAP or AXP_VOLTAGE_CAP_90 (see axpcharge_set).
+static uint8_t want_cap;
 static bool holding;
 static long long next_ms;
 
@@ -146,11 +157,23 @@ static bool apply_voltage(void) {
 	}
 	if (!voltage_seen) {
 		voltage_seen = true;
-		if ((v & AXP_VOLTAGE_MASK) != AXP_VOLTAGE_CAP) {
-			voltage_stock = v & AXP_VOLTAGE_MASK;
+		// R1 fork: whatever valid value is found first is what "no cap" goes
+		// back to. The driver writes its own value at every boot, so this is
+		// the stock one; after a restart without a reboot it may be a cap
+		// left by the last run, and then "no cap" stays at that lower
+		// voltage until the next boot -- never higher than what was found.
+		unsigned found = v & AXP_VOLTAGE_MASK;
+		if (found >= 1 && found <= AXP_VOLTAGE_STOCK) {
+			voltage_stock = (uint8_t)found;
 		}
 	}
-	return set_field(AXP_REG_VOLTAGE, AXP_VOLTAGE_MASK, want_voltage ? AXP_VOLTAGE_CAP : voltage_stock);
+	// A cap is never above the voltage the charger was found at: it can only
+	// ever lower the end of charge, never raise it.
+	uint8_t target = voltage_stock;
+	if (want_cap && want_cap < voltage_stock) {
+		target = want_cap;
+	}
+	return set_field(AXP_REG_VOLTAGE, AXP_VOLTAGE_MASK, target);
 }
 
 // On: a current above the cap is saved, then lowered; one already at or below
@@ -186,7 +209,7 @@ static bool apply(void) {
 	ok = apply_current() && ok;
 
 	uint8_t status;
-	holding = want_voltage && axp_read(AXP_REG_STATUS, &status) && (status & 7u) == AXP_STATUS_DONE;
+	holding = want_cap && axp_read(AXP_REG_STATUS, &status) && (status & 7u) == AXP_STATUS_DONE;
 	return ok;
 }
 
@@ -206,17 +229,20 @@ static void log_first_contact(void) {
 		   current_ma(cur & AXP_CURRENT_MASK));
 }
 
-void axpcharge_set(bool limit_voltage, bool limit_current) {
+void axpcharge_set(int limit_percent, bool limit_current) {
 	if (!axpcharge_applies()) {
 		return;
 	}
 	log_first_contact();
 	configured = true;
-	want_voltage = limit_voltage;
+	// Only the two steps the charger has a voltage for; anything else is no
+	// cap at all.
+	want_cap = limit_percent == 80 ? AXP_VOLTAGE_CAP : limit_percent == 90 ? AXP_VOLTAGE_CAP_90 : 0;
 	want_current = limit_current;
 	bool ok = apply();
 	next_ms = now_ms() + REASSERT_MS;
-	printf("axpcharge: charge limit %s, 500 mA limit %s%s\n", want_voltage ? "on" : "off",
+	printf("axpcharge: charge limit %s, 500 mA limit %s%s\n",
+		   want_cap == AXP_VOLTAGE_CAP ? "80% (4.20 V)" : want_cap == AXP_VOLTAGE_CAP_90 ? "90% (4.35 V)" : "off",
 		   want_current ? "on" : "off", ok ? "" : " (the PMIC did not take it, retrying)");
 }
 

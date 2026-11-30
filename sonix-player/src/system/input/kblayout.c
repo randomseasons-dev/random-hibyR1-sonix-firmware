@@ -425,6 +425,15 @@ static void load(void) {
 	}
 	loaded = true;
 
+	// R1 fork: English only. One layout in use, none to switch to, whatever
+	// the config file says.
+	in_use[0] = (uint8_t)KB_LAYOUT_ENGLISH;
+	in_use_n = 1;
+	others_n = 0;
+	if (in_use_n) {
+		return;
+	}
+
 	bool placed[KB_LAYOUT_COUNT] = {false};
 	in_use_n = parse_list(config_get("keyboard", "layouts", ""), in_use, placed);
 	others_n = parse_list(config_get("keyboard", "layouts_off", ""), others, placed);

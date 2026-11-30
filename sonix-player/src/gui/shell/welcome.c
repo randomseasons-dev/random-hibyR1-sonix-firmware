@@ -28,20 +28,7 @@
 // random, never the same word twice running.
 static const char *const WELCOME_WORDS[] = {
 	"Welcome",	  // English
-	"Benvenuto",  // Italian
-	"Willkommen", // German
-	"Bienvenue",  // French
-	"Bienvenido", // Spanish
-	"Welkom",	  // Dutch
-	"Witamy",	  // Polish
-	"Vítejte",	  // Czech
-	"Bem-vindo",  // Portuguese
-	// The default face draws Cyrillic, kana and the CJK block, as the whole
-	// interface does in Russian, Chinese and Japanese, so none of these needs
-	// a font of its own.
-	"Добро пожаловать",
-	"欢迎",
-	"ようこそ",
+	// R1 fork: English only.
 };
 
 #define WELCOME_COUNT ((int)(sizeof(WELCOME_WORDS) / sizeof(WELCOME_WORDS[0])))

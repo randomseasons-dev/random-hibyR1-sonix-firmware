@@ -22,6 +22,7 @@
 #include "src/system/streaming/tidalcache.h"
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -930,6 +931,51 @@ void device_state_set_album_chaining(bool on) {
 
 bool device_state_folder_chaining(void) { return config_get_int("player", "folder_chaining", 0) != 0; }
 
+// R1 fork: the two shuffles of the chaining, each on its own.
+bool device_state_shuffle_albums(void) { return config_get_int("player", "shuffle_albums", 0) != 0; }
+
+void device_state_set_shuffle_albums(bool on) {
+	config_set_int("player", "shuffle_albums", on ? 1 : 0);
+	config_save();
+}
+
+bool device_state_shuffle_inside(void) { return config_get_int("player", "shuffle_inside", 0) != 0; }
+
+void device_state_set_shuffle_inside(bool on) {
+	config_set_int("player", "shuffle_inside", on ? 1 : 0);
+	config_save();
+}
+
+// Set by chain_beside() for the one record or folder it is about to start
+// going forward with "shuffle inside" on; read and cleared by the code that
+// loads it.
+static bool chain_inside_pending;
+
+static void seed_random_once(void) {
+	static bool seeded;
+	if (!seeded) {
+		srand((unsigned)time(NULL));
+		seeded = true;
+	}
+}
+
+// Before a chained record or folder is loaded: with "shuffle inside" on, the
+// queue it becomes is dealt shuffled (a mode that already shuffles is kept).
+// True when it should also open on a track picked at random.
+static bool chain_inside_take(bool forward) {
+	bool inside = chain_inside_pending && forward;
+	chain_inside_pending = false;
+	if (!inside) {
+		return false;
+	}
+	playback_mode_t m = playlist_get_mode();
+	if (m != PLAYBACK_MODE_SHUFFLE && m != PLAYBACK_MODE_SHUFFLE_REPEAT) {
+		playlist_set_mode(PLAYBACK_MODE_SHUFFLE);
+	}
+	seed_random_once();
+	return true;
+}
+
 void device_state_set_folder_chaining(bool on) {
 	config_set_int("player", "folder_chaining", on ? 1 : 0);
 	config_save();
@@ -1017,9 +1063,13 @@ static bool start_album(const char *wanted, bool forward) {
 							 album_track_cb, &tracks);
 
 	bool started = false;
+	bool inside = chain_inside_take(forward);
 	if (tracks.count > 0) {
-		device_state_play_list((const char *const *)tracks.paths, tracks.count,
-							   forward ? 0 : tracks.count - 1);
+		int first = forward ? 0 : tracks.count - 1;
+		if (inside && tracks.count > 1) {
+			first = rand() % tracks.count;
+		}
+		device_state_play_list((const char *const *)tracks.paths, tracks.count, first);
 		playlist_set_album(wanted); // so the record beyond that one can follow too
 		char shown[256];
 		library_album_title(wanted, shown, sizeof(shown));
@@ -1060,6 +1110,55 @@ static struct {
 	int depth;
 } random_albums;
 
+// R1 fork: the records played this round, by a hash of their name, so none
+// comes back until every record of the list has had its turn (a deck, not
+// only "not one of the last few"). Cleared when a new random order starts and
+// when the list has been played through.
+#define SHUFFLE_DECK_MAX 20000
+
+typedef struct {
+	uint32_t *hashes;
+	int n, cap;
+} shuffle_deck_t;
+
+static shuffle_deck_t album_deck;
+
+static uint32_t name_hash(const char *s) {
+	uint32_t h = 2166136261u;
+	for (; s && *s; s++) {
+		h ^= (uint8_t)*s;
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static bool deck_has(const shuffle_deck_t *d, uint32_t h) {
+	for (int i = 0; i < d->n; i++) {
+		if (d->hashes[i] == h) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void deck_add(shuffle_deck_t *d, uint32_t h) {
+	if (deck_has(d, h) || d->n >= SHUFFLE_DECK_MAX) {
+		return;
+	}
+	if (d->n == d->cap) {
+		int cap = d->cap ? d->cap * 2 : 64;
+		uint32_t *grown = realloc(d->hashes, (size_t)cap * sizeof(*grown));
+		if (!grown) {
+			return; // no memory: the deck just stops growing, a repeat is the cost
+		}
+		d->hashes = grown;
+		d->cap = cap;
+	}
+	d->hashes[d->n++] = h;
+}
+
+static void deck_clear(shuffle_deck_t *d) { d->n = 0; }
+
 static bool album_value_cb(const char *name, const char *path, const char *artist, void *user) {
 	(void)path;
 	(void)artist;
@@ -1083,6 +1182,7 @@ static void random_albums_push(const char *album) {
 		random_albums.depth--;
 	}
 	snprintf(random_albums.history[random_albums.depth++], sizeof(random_albums.history[0]), "%s", album);
+	deck_add(&album_deck, name_hash(album));
 }
 
 // A record of the list at random into `out`: never `avoid`, and where the list
@@ -1105,10 +1205,11 @@ static bool random_albums_pick(const char *avoid, char *out, size_t size) {
 		keep_out = RANDOM_ALBUM_HISTORY;
 	}
 
-	static bool seeded;
-	if (!seeded) {
-		srand((unsigned)time(NULL));
-		seeded = true;
+	seed_random_once();
+
+	// R1 fork: every record of the list has had its turn: a new round.
+	if (album_deck.n >= count) {
+		deck_clear(&album_deck);
 	}
 
 	char name[256] = "";
@@ -1120,14 +1221,22 @@ static bool random_albums_pick(const char *avoid, char *out, size_t size) {
 			continue;
 		}
 		bool is_avoided = avoid && avoid[0] && library_album_same(name, avoid);
-		found = count == 1 || (!is_avoided && !random_albums_recent(name, keep_out));
+		found = count == 1 || (!is_avoided && !random_albums_recent(name, keep_out) &&
+							   !deck_has(&album_deck, name_hash(name)));
 	}
 	if (!found && count > 1) {
-		// Unlucky draws: the first record that is not the one playing.
-		for (int i = 0; i < count && !found; i++) {
-			name[0] = '\0';
-			library_index_window(ix, i, 1, album_value_cb, name);
-			found = name[0] && !(avoid && avoid[0] && library_album_same(name, avoid));
+		// Unlucky draws: from a random place on, the first record that is not
+		// the one playing and has not had its turn this round (R1 fork), and
+		// failing that, the first that is not the one playing.
+		int from = rand() % count;
+		for (int pass = 0; pass < 2 && !found; pass++) {
+			for (int k = 0; k < count && !found; k++) {
+				int i = (from + k) % count;
+				name[0] = '\0';
+				library_index_window(ix, i, 1, album_value_cb, name);
+				found = name[0] && !(avoid && avoid[0] && library_album_same(name, avoid)) &&
+						(pass == 1 || !deck_has(&album_deck, name_hash(name)));
+			}
 		}
 	}
 	library_index_close(ix);
@@ -1140,6 +1249,7 @@ static bool random_albums_pick(const char *avoid, char *out, size_t size) {
 bool device_state_play_random_album(library_filter_t filter, const char *value) {
 	random_albums.on = false;
 	random_albums.depth = 0;
+	deck_clear(&album_deck);
 	random_albums.filter = filter;
 	snprintf(random_albums.value, sizeof(random_albums.value), "%s", value ? value : "");
 
@@ -1179,6 +1289,26 @@ static bool random_albums_beside(const char *current, bool forward) {
 	return true;
 }
 
+// R1 fork: "shuffle albums" with a record that was started the ordinary way:
+// the random order starts here, over every record, this one counted as played.
+static bool random_albums_begin(const char *current) {
+	random_albums.on = false;
+	random_albums.depth = 0;
+	random_albums.filter = LIBRARY_FILTER_NONE;
+	random_albums.value[0] = '\0';
+	deck_clear(&album_deck);
+	random_albums_push(current);
+
+	char album[256];
+	if (!random_albums_pick(current, album, sizeof(album)) || !start_album(album, true)) {
+		random_albums.depth = 0;
+		return false;
+	}
+	random_albums_push(album);
+	random_albums.on = true;
+	return true;
+}
+
 // Starts the record either side of `album`. Going forward it opens on the first
 // track, going back on the last: "previous" from the top of a record means the
 // end of the one before it, the same way it means the end of the track before
@@ -1208,6 +1338,245 @@ static bool play_album_beside(const char *album, bool forward) {
 	return start_album(wanted, forward);
 }
 
+// Starts the queue of one folder, opening on its first track going forward and
+// on its last going back -- or, for a folder chained in with "shuffle inside"
+// on (R1 fork), dealt shuffled and opening on a track at random. False when it
+// holds no track any more.
+static bool start_folder(const char *wanted, bool forward) {
+	bool inside = chain_inside_take(forward);
+
+	// A folder queue and not a list: the option only means anything if the
+	// folder after this one can be followed by the one after that.
+	playlist_load_folder(wanted, NULL);
+
+	int count = playlist_count();
+	if (inside && count > 1) {
+		// Any place in a shuffled queue is a track at random; loading again
+		// with that one selected puts it first and deals the rest around it.
+		char pick[512];
+		if (playlist_set_current(rand() % count) && playlist_current_path(pick, sizeof(pick))) {
+			const char *slash = strrchr(pick, '/');
+			char selected[256];
+			snprintf(selected, sizeof(selected), "%s", slash ? slash + 1 : pick);
+			playlist_load_folder(wanted, selected);
+		}
+	} else if (!forward && count > 0) {
+		playlist_set_current(count - 1);
+	}
+
+	char path[512];
+	if (!playlist_current_path(path, sizeof(path))) {
+		return false; // it looked like it held a track and does not any more
+	}
+	load_and_play(path);
+	fprintf(stderr, "folder: %s \"%s\"\n", forward ? "on to" : "back to", wanted);
+	return true;
+}
+
+// R1 fork: folders in random order. The pool is every folder of the card that
+// holds a track of the library, built from the index once and again when the
+// number of tracks changes; each folder plays once before any comes round
+// again. Back goes to the folders played before, while there are some.
+#define RANDOM_FOLDER_HISTORY 16
+
+static struct {
+	char **dirs;
+	uint32_t *hashes;
+	bool *played;
+	int n, cap, played_n;
+	int built_for; // library_track_count() when built, -1 for never
+	char history[RANDOM_FOLDER_HISTORY][512];
+	int depth;
+} folders = {.built_for = -1};
+
+static void folders_free(void) {
+	for (int i = 0; i < folders.n; i++) {
+		free(folders.dirs[i]);
+	}
+	free(folders.dirs);
+	free(folders.hashes);
+	free(folders.played);
+	folders.dirs = NULL;
+	folders.hashes = NULL;
+	folders.played = NULL;
+	folders.n = folders.cap = folders.played_n = 0;
+	folders.built_for = -1;
+}
+
+static int folders_find(const char *dir, uint32_t h) {
+	for (int i = 0; i < folders.n; i++) {
+		if (folders.hashes[i] == h && strcmp(folders.dirs[i], dir) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+typedef struct {
+	const char *root;
+	size_t root_len;
+	char last[512]; // tracks of one folder tend to come together: skip the lookup
+} folders_walk_t;
+
+static bool folders_track_cb(const char *name, const char *path, const char *artist, void *user) {
+	(void)name;
+	(void)artist;
+	folders_walk_t *w = user;
+	if (!path || strncmp(path, w->root, w->root_len) != 0 || path[w->root_len] != '/') {
+		return true; // not on the card the folders are walked on
+	}
+	char dir[512];
+	snprintf(dir, sizeof(dir), "%s", path);
+	char *slash = strrchr(dir, '/');
+	if (!slash) {
+		return true;
+	}
+	*slash = '\0';
+	if (strcmp(dir, w->last) == 0) {
+		return true;
+	}
+	snprintf(w->last, sizeof(w->last), "%s", dir);
+
+	uint32_t h = name_hash(dir);
+	if (folders_find(dir, h) >= 0) {
+		return true;
+	}
+	if (folders.n >= SHUFFLE_DECK_MAX) {
+		return false; // enough folders to shuffle; the rest are left out
+	}
+	if (folders.n == folders.cap) {
+		int cap = folders.cap ? folders.cap * 2 : 128;
+		char **dirs = realloc(folders.dirs, (size_t)cap * sizeof(*dirs));
+		if (!dirs) {
+			return false;
+		}
+		folders.dirs = dirs;
+		uint32_t *hashes = realloc(folders.hashes, (size_t)cap * sizeof(*hashes));
+		if (!hashes) {
+			return false;
+		}
+		folders.hashes = hashes;
+		folders.cap = cap;
+	}
+	char *copy = strdup(dir);
+	if (!copy) {
+		return false;
+	}
+	folders.dirs[folders.n] = copy;
+	folders.hashes[folders.n] = h;
+	folders.n++;
+	return true;
+}
+
+// True when there are at least two folders to pick from.
+static bool folders_ready(void) {
+	int tracks = library_track_count();
+	if (folders.built_for == tracks && folders.n > 0) {
+		return folders.n > 1;
+	}
+	const char *root = playlist_card_root();
+	if (!root || !root[0]) {
+		return false;
+	}
+	folders_free();
+	folders_walk_t walk = {root, strlen(root), ""};
+	library_for_each(LIBRARY_LIST_TRACKS, LIBRARY_FILTER_NONE, NULL, folders_track_cb, &walk);
+	folders.played = calloc(folders.n > 0 ? (size_t)folders.n : 1, sizeof(bool));
+	if (!folders.played) {
+		folders_free();
+		return false;
+	}
+	folders.built_for = tracks;
+	fprintf(stderr, "folder: %d folders to shuffle\n", folders.n);
+	return folders.n > 1;
+}
+
+static void folders_mark(int i) {
+	if (i >= 0 && i < folders.n && !folders.played[i]) {
+		folders.played[i] = true;
+		folders.played_n++;
+	}
+}
+
+static void folders_push(const char *dir) {
+	if (folders.depth == RANDOM_FOLDER_HISTORY) {
+		memmove(folders.history[0], folders.history[1], (RANDOM_FOLDER_HISTORY - 1) * sizeof(folders.history[0]));
+		folders.depth--;
+	}
+	snprintf(folders.history[folders.depth++], sizeof(folders.history[0]), "%s", dir);
+}
+
+// The folder after (or before) the one `file` is in, in random order. False
+// when there is none to give, which leaves the step to the walk by name.
+static bool random_folder_beside(const char *file, bool forward) {
+	if (!file || !file[0]) {
+		return false;
+	}
+	char current[512];
+	snprintf(current, sizeof(current), "%s", file);
+	char *slash = strrchr(current, '/');
+	if (!slash) {
+		return false;
+	}
+	*slash = '\0';
+
+	if (!forward) {
+		if (folders.depth >= 2 && strcmp(folders.history[folders.depth - 1], current) == 0) {
+			folders.depth--;
+			return start_folder(folders.history[folders.depth - 1], false);
+		}
+		return false;
+	}
+
+	if (!folders_ready()) {
+		return false;
+	}
+	if (folders.depth == 0 || strcmp(folders.history[folders.depth - 1], current) != 0) {
+		folders.depth = 0;
+		folders_push(current); // a random order starting from this folder
+	}
+	int here = folders_find(current, name_hash(current));
+	folders_mark(here);
+	if (folders.played_n >= folders.n) {
+		memset(folders.played, 0, (size_t)folders.n * sizeof(bool));
+		folders.played_n = 0;
+		folders_mark(here); // a new round, this one already heard
+	}
+
+	seed_random_once();
+	// A few tries in case a folder has gone from the card since the scan.
+	bool inside = chain_inside_pending;
+	for (int attempt = 0; attempt < 4; attempt++) {
+		int pick = -1;
+		for (int tries = 0; tries < 8 && pick < 0; tries++) {
+			int i = rand() % folders.n;
+			if (!folders.played[i] && i != here) {
+				pick = i;
+			}
+		}
+		int from = rand() % folders.n;
+		for (int k = 0; k < folders.n && pick < 0; k++) {
+			int i = (from + k) % folders.n;
+			if (!folders.played[i] && i != here) {
+				pick = i;
+			}
+		}
+		if (pick < 0) {
+			return false;
+		}
+		folders_mark(pick);
+		char wanted[512];
+		snprintf(wanted, sizeof(wanted), "%s", folders.dirs[pick]);
+		chain_inside_pending = inside; // start_folder() takes it; again for a retry
+		if (start_folder(wanted, true)) {
+			folders_push(wanted);
+			return true;
+		}
+	}
+	chain_inside_pending = false;
+	return false;
+}
+
 // Starts the folder either side of the one the queue was built from, opening on
 // its first track going forward and on its last going back. False when there is
 // nothing that side -- a queue that is not a folder's, a folder outside the
@@ -1232,25 +1601,7 @@ static bool play_folder_beside(const char *file, bool forward) {
 	if (!have) {
 		return false;
 	}
-
-	// A folder queue and not a list: the option only means anything if the
-	// folder after this one can be followed by the one after that.
-	playlist_load_folder(wanted, NULL);
-
-	if (!forward) {
-		int count = playlist_count();
-		if (count > 0) {
-			playlist_set_current(count - 1);
-		}
-	}
-
-	char path[512];
-	if (!playlist_current_path(path, sizeof(path))) {
-		return false; // it looked like it held a track and does not any more
-	}
-	load_and_play(path);
-	fprintf(stderr, "folder: %s \"%s\"\n", forward ? "on to" : "back to", wanted);
-	return true;
+	return start_folder(wanted, forward);
 }
 
 // Either option, whichever applies: the record beside this one if the queue is
@@ -1263,17 +1614,37 @@ static bool play_folder_beside(const char *file, bool forward) {
 // instruction to stay put; a key pressed on purpose is not the end of a queue
 // and does not.
 static bool chain_beside(bool forward) {
+	// R1 fork: the two shuffles. "Shuffle inside" is handed to whatever starts
+	// the next record or folder (chain_inside_take); "shuffle albums and
+	// folders" picks that record or folder at random.
+	bool shuffle_order = device_state_shuffle_albums();
+	bool shuffle_inside = forward && device_state_shuffle_inside();
+
 	const char *album = playlist_album();
 	if (album && album[0] && device_state_album_chaining()) {
 		char held[256];
 		snprintf(held, sizeof(held), "%s", album); // the queue is about to be replaced
-		if (random_albums_beside(held, forward) || play_album_beside(held, forward)) {
+		chain_inside_pending = shuffle_inside;
+		bool started = random_albums_beside(held, forward) ||
+					   (forward && shuffle_order && random_albums_begin(held)) || play_album_beside(held, forward);
+		chain_inside_pending = false;
+		if (started) {
 			return true;
 		}
 	}
-	if (device_state_folder_chaining() && !playlist_is_custom() &&
-		play_folder_beside(current_metadata_file, forward)) {
-		return true;
+	if (device_state_folder_chaining() && !playlist_is_custom()) {
+		char file[512];
+		snprintf(file, sizeof(file), "%s", current_metadata_file); // changes as the next folder starts
+		chain_inside_pending = shuffle_inside;
+		bool started = (shuffle_order && random_folder_beside(file, forward));
+		if (!started) {
+			chain_inside_pending = shuffle_inside;
+			started = play_folder_beside(file, forward);
+		}
+		chain_inside_pending = false;
+		if (started) {
+			return true;
+		}
 	}
 	return false;
 }

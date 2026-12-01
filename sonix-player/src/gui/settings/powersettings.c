@@ -1,5 +1,7 @@
 #include "powersettings.h"
 
+#include <stdio.h>
+
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"

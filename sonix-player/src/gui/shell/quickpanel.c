@@ -2398,13 +2398,13 @@ void quickpanel_init(gui_config_t *cfg) {
 	// under everything else, over the whole sheet including its padding.
 	bg_image = lv_image_create(panel);
 	lv_obj_set_ignore_layout(bg_image, true);
-	lv_obj_remove_flag(bg_image, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_clickable(bg_image, false);
 	lv_obj_set_pos(bg_image, -cfg->padding, -PANEL_PAD_TOP(cfg));
 	lv_obj_set_size(bg_image, cfg->screen_width, panel_h);
 	lv_obj_set_hidden(bg_image, true);
 	bg_tint = lv_obj_create(panel);
 	lv_obj_set_ignore_layout(bg_tint, true);
-	lv_obj_remove_flag(bg_tint, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_clickable(bg_tint, false);
 	lv_obj_set_scrollable(bg_tint, false);
 	lv_obj_set_pos(bg_tint, -cfg->padding, -PANEL_PAD_TOP(cfg));
 	lv_obj_set_size(bg_tint, cfg->screen_width, panel_h);

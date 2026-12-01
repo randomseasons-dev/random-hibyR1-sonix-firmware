@@ -20,6 +20,7 @@
 #include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
+#include "src/gui/shell/switcher.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/settings/settings.h"
@@ -55,7 +56,6 @@
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/streamkeys.h"
 #include "src/system/lastfm/lastfm.h"
-#include "src/system/listenbrainz/listenbrainz.h"
 #include "src/system/library/library.h"
 #include "src/system/library/playcount.h"
 #include "src/system/core/logging.h"
@@ -1037,6 +1037,8 @@ static void tune_pointer(lv_indev_t *indev) {
 	}
 	tune_kinetic_scroll(indev);
 	lv_indev_add_event_cb(indev, tap_guard_cb, LV_EVENT_ALL, NULL);
+	// R1 fork 1.4.2: swipe up from the bottom edge goes home.
+	switcher_attach_home_swipe(indev);
 }
 
 // The panel of the player this binary was first written for, and what an
@@ -1962,7 +1964,6 @@ int main(int argc, char **argv) {
 	qobuz_init();
 	tidal_init();
 	// lastfm_init();
-	listenbrainz_init();
 
 	lv_init();
 
@@ -2058,6 +2059,10 @@ int main(int argc, char **argv) {
 #ifndef HOST_BUILD
 	logging_attach_sd(storage_sd_root());
 	btlog_card_attach(storage_sd_root());
+	// R1 fork 1.4.2: the Tidal keys file on the card, now that the card is
+	// mounted, and before the GUI draws the Tidal page.
+	streamkeys_load_card(storage_sd_root());
+	tidal_reload_keys();
 	// Now that the log is on the card: whatever the kernel said about the
 	// previous run, which is the only place a SIGKILL leaves a trace.
 	logging_report_previous_run();

@@ -105,6 +105,12 @@ bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out);
 
 bool player_sheet_is_open(void);
 
+// R1 fork 1.4.2: the cover of what is playing as the player holds it, or NULL
+// when there is none; `generation` (may be NULL) changes whenever it does. The
+// pointer is valid until the next track change: copy what is needed at once.
+// UI thread only.
+const cover_image_t *player_current_cover(unsigned *generation);
+
 // True while the gesture in progress has been claimed as a sideways drag. The
 // tap handlers on the pages behind check this so that swiping the player in
 // across a button does not also press it.

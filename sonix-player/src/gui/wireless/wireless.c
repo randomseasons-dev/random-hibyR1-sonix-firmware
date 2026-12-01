@@ -18,7 +18,8 @@ void wireless_init(gui_config_t *cfg) {
 	const grid_entry_t entries[] = {
 		{"wi_fi", &icon_menu_wifi_settings, &wifisettings_screen, NULL},
 		{"bluetooth", &icon_menu_bluetooth, &btsettings_screen, NULL},
-		// R1 fork: AirPlay, Wi-Fi transfer and SonixLink are removed.
+		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
+		// R1 fork: Wi-Fi transfer and SonixLink are removed.
 		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
 	};
 

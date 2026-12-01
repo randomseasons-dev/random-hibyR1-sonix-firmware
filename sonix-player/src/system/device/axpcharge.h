@@ -49,4 +49,9 @@ bool axpcharge_holding(void);
 bool axpcharge_reg_read(uint8_t reg, uint8_t *value);
 bool axpcharge_reg_write(uint8_t reg, uint8_t value);
 
+// R1 fork 1.4.2: the charge target voltage the PMIC holds right now, in mV
+// (4000, 4100, 4200, 4350 or 4400), read only; -1 when it does not answer.
+// Shown on the Power page so the limit can be checked against the battery.
+int axpcharge_target_mv(void);
+
 #endif /* AXPCHARGE_H */

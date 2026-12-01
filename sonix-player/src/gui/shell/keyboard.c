@@ -1,6 +1,7 @@
 #include "keyboard.h"
 
 #include "src/gui/shell/popover.h"
+#include "src/gui/shell/switcher.h"
 #include "src/system/input/jpdict.h"
 #include "src/system/input/kana.h"
 #include "src/system/input/kblayout.h"
@@ -1638,6 +1639,8 @@ keyboard_t *keyboard_create(lv_obj_t *parent, int width, int height, lv_obj_t *f
 	kb->accept_user = user;
 
 	kb->tray = lv_obj_create(parent);
+	// R1 fork 1.4.2: typing near the bottom edge is not a swipe home.
+	lv_obj_add_flag(kb->tray, SWITCHER_NO_HOME_FLAG);
 	lv_obj_set_size(kb->tray, width, height);
 	lv_obj_align(kb->tray, LV_ALIGN_BOTTOM_MID, 0, 0);
 	lv_obj_set_style_bg_color(kb->tray, kb_tray_color(), 0);

@@ -14,6 +14,8 @@
 #include "src/gui/shell/main_menu.h"
 #include "src/gui/library/music.h"
 #include "src/gui/nowplaying/player.h"
+#include "src/gui/shell/powermenu.h"
+#include "src/gui/shell/quickpanel.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/topbar.h"
 #include "src/gui/nowplaying/trackmenu.h"
@@ -794,4 +796,137 @@ void back_btn_init(gui_config_t *cfg) {
 	lv_image_set_src(back_btn_icon, &icon_chevron_left);
 	lv_obj_add_style(back_btn_icon, &theme_style_icon, 0);
 	lv_obj_center(back_btn_icon);
+}
+
+// ---------------------------------------------------------------------------
+// R1 fork 1.4.2: a swipe up from the bottom edge goes home
+// ---------------------------------------------------------------------------
+//
+// The main menu is home. A press that starts in the bottom strip of the panel
+// and is let go of at least HOME_TRIGGER_PX higher, more up than sideways,
+// jumps straight to it: the history is forgotten, as when the menu is reached
+// any other way, and every page on the way out runs its own unload as usual.
+//
+// LVGL tells an input device's own listeners about PRESSED and RELEASED but
+// not PRESSING, so the decision is taken when the finger lifts.
+//
+// Left alone: the main menu itself, the scan pages and a page showing its own
+// full-screen dialog (the pages without a chevron), anything drawn over the
+// page (a dialog, a menu, the control centre, the power menu, the first-boot
+// pages -- all on the top layer), and the on-screen keyboard. The player sheet
+// counts as a page: on it the swipe closes the sheet and goes home.
+
+#define HOME_TRIGGER_PX 60
+
+// The pages whose back guard asks a question before a mode is taken down
+// (DAC mode, the Bluetooth receiver): the swipe asks the same question rather
+// than leaving behind it.
+#define HOME_ASKS_MAX 4
+static lv_obj_t *home_asks[HOME_ASKS_MAX];
+static int home_asks_n;
+
+void switcher_back_guard_asks(lv_obj_t *screen) {
+	if (!screen || home_asks_n >= HOME_ASKS_MAX) {
+		return;
+	}
+	home_asks[home_asks_n++] = screen;
+}
+
+void switcher_go_home(void) {
+	if (!main_menu_screen || back_anim_running) {
+		return;
+	}
+	if (player_sheet_is_open()) {
+		player_sheet_close(false);
+	}
+	lv_obj_t *active = lv_screen_active();
+	if (!active || page_has_no_chevron(active)) {
+		return; // home already, or a page that is only left through its own buttons
+	}
+	for (int i = 0; i < home_asks_n; i++) {
+		if (home_asks[i] == active) {
+			bool (*guard)(void) = active_back_guard();
+			if (guard && guard()) {
+				return; // the page's own question is up; it decides
+			}
+		}
+	}
+	switch_screen(main_menu_screen);
+}
+
+static void home_async_cb(void *unused) {
+	(void)unused;
+	switcher_go_home();
+}
+
+static bool is_inside(lv_obj_t *obj, lv_obj_t *ancestor) {
+	for (lv_obj_t *o = obj; o; o = lv_obj_get_parent(o)) {
+		if (o == ancestor) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void home_swipe_cb(lv_event_t *e) {
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev || lv_indev_get_type(indev) != LV_INDEV_TYPE_POINTER) {
+		return;
+	}
+	static bool armed;
+	static lv_point_t start;
+
+	lv_point_t p;
+	lv_indev_get_point(indev, &p);
+	lv_event_code_t code = lv_event_get_code(e);
+
+	if (code == LV_EVENT_PRESSED) {
+		armed = false;
+		int32_t vres = lv_display_get_vertical_resolution(lv_indev_get_display(indev));
+		if (vres <= 0 || p.y < vres - SWITCHER_HOME_EDGE_PX) {
+			return;
+		}
+		if (quickpanel_is_open() || powermenu_is_open()) {
+			return;
+		}
+		lv_obj_t *obj = lv_indev_get_active_obj();
+		if (obj) {
+			lv_obj_t *root = obj;
+			for (lv_obj_t *o = obj; o; o = lv_obj_get_parent(o)) {
+				if (lv_obj_has_flag(o, SWITCHER_NO_HOME_FLAG)) {
+					return; // the on-screen keyboard
+				}
+				root = o;
+			}
+			if (root != lv_screen_active() && !(player_sheet_is_open() && is_inside(obj, player_screen))) {
+				return; // something drawn over the page
+			}
+		}
+		start = p;
+		armed = true;
+		return;
+	}
+
+	if (code == LV_EVENT_RELEASED && armed) {
+		armed = false;
+		int32_t up = start.y - p.y;
+		int32_t side = LV_ABS(p.x - start.x);
+		if (up >= HOME_TRIGGER_PX && up > side) {
+			// The release does not reach the object under the finger, and the
+			// jump waits for the end of this event chain.
+			lv_indev_stop_processing(indev);
+			lv_async_call(home_async_cb, NULL);
+		}
+		return;
+	}
+
+	if (code == LV_EVENT_RELEASED) {
+		armed = false;
+	}
+}
+
+void switcher_attach_home_swipe(lv_indev_t *indev) {
+	if (indev) {
+		lv_indev_add_event_cb(indev, home_swipe_cb, LV_EVENT_ALL, NULL);
+	}
 }

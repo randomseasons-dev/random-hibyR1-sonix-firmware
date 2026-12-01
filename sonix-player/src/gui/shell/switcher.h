@@ -96,4 +96,21 @@ void back_gesture_blocked(bool blocked);
 // screen_history_reset(); pass NULL to clear by hand.
 void switcher_set_player_return(lv_obj_t *screen);
 
+// R1 fork 1.4.2: swipe up from the bottom edge to go home (the main menu).
+// The strip, in pixels from the bottom of the panel, where the swipe starts.
+// The games keep their own touch out of it.
+#define SWITCHER_HOME_EDGE_PX 24
+// An object carrying this flag, and everything inside it, never starts the
+// swipe: the on-screen keyboard's tray.
+#define SWITCHER_NO_HOME_FLAG LV_OBJ_FLAG_USER_1
+// Hooks the swipe onto the touch input. Once, at startup.
+void switcher_attach_home_swipe(lv_indev_t *indev);
+// Goes home now, as the swipe does: closes the player sheet, asks first on a
+// page that asks before leaving (see switcher_back_guard_asks), does nothing
+// on the main menu or a page without a chevron. UI thread only.
+void switcher_go_home(void);
+// Marks `screen` as a page whose back guard asks before a mode is taken down;
+// the swipe home runs that guard instead of leaving past it.
+void switcher_back_guard_asks(lv_obj_t *screen);
+
 #endif

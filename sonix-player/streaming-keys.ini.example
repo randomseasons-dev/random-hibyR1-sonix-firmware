@@ -1,7 +1,3 @@
-[qobuz]
-app_id =
-app_secret =
-
 [tidal]
 client_id =
 client_secret =

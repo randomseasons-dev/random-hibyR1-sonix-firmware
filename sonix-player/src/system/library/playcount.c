@@ -9,7 +9,6 @@
 #include "src/system/audio/audio.h"
 #include "src/system/lastfm/lastfm.h"
 #include "src/system/library/library.h"
-#include "src/system/listenbrainz/listenbrainz.h"
 #include "src/system/playback/audiobook.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/streaming/podcastcache.h"
@@ -157,8 +156,7 @@ static void tick_cb(lv_timer_t *timer) {
 	}
 
 	bool lastfm = lastfm_active();
-	bool listenbrainz = listenbrainz_active();
-	if (!lastfm && !listenbrainz) {
+	if (!lastfm) {
 		return;
 	}
 	playcount_play_t now = {
@@ -173,12 +171,7 @@ static void tick_cb(lv_timer_t *timer) {
 		.title = live ? play.title : "",
 		.album = live ? play.album : "",
 	};
-	if (lastfm) {
-		lastfm_note_play(&now);
-	}
-	if (listenbrainz) {
-		listenbrainz_note_play(&now);
-	}
+	lastfm_note_play(&now);
 }
 
 void playcount_init(void) { lv_timer_create(tick_cb, TICK_MS, NULL); }

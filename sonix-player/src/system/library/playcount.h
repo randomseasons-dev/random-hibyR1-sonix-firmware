@@ -15,8 +15,8 @@
 //
 // What it works out goes to the player's own play counts (library_note_play,
 // for the Most played list, kept only for tracks the library has indexed) and,
-// when they are switched on, to the scrobblers (lastfm_note_play,
-// listenbrainz_note_play), which only decide what to send and when.
+// when it is switched on, to the Last.fm scrobbler (lastfm_note_play),
+// which only decides what to send and when.
 // ---------------------------------------------------------------------------
 
 // The play under way, as handed to the scrobblers. Strings are "" while not

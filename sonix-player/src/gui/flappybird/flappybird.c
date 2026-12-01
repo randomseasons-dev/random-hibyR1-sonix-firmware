@@ -1366,6 +1366,11 @@ static void press_cb(lv_event_t *e) {
 	}
 	lv_point_t p;
 	lv_indev_get_point(lv_indev_active(), &p);
+	// R1 fork 1.4.2: the bottom strip belongs to the swipe home, not the bird.
+	int32_t vres = lv_display_get_vertical_resolution(lv_indev_get_display(lv_indev_active()));
+	if (vres > 0 && p.y >= vres - SWITCHER_HOME_EDGE_PX) {
+		return;
+	}
 
 	switch (state) {
 	case ST_TITLE:

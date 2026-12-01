@@ -354,6 +354,15 @@ void tidal_init(void) {
 
 bool tidal_configured(void) { return client_id[0] && client_secret[0]; }
 
+void tidal_reload_keys(void) {
+	const char *id = streamkeys_tidal_client_id();
+	const char *secret = streamkeys_tidal_client_secret();
+	snprintf(client_id, sizeof(client_id), "%s", id ? id : "");
+	snprintf(client_secret, sizeof(client_secret), "%s", secret ? secret : "");
+	printf("tidal: %s, %s\n", tidal_configured() ? "configured" : "no application keys",
+		   tidal_logged_in() ? "saved session" : "no session");
+}
+
 // The refresh token, not the access token: an expired access token is normal,
 // since it renews itself on the first request, so checking that one would
 // report a perfectly valid account as signed out.

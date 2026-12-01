@@ -278,6 +278,7 @@ void dacpage_init(gui_config_t *cfg) {
 
 	lv_obj_add_event_cb(dacpage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 	switcher_set_back_guard(dacpage_screen, back_guard);
+	switcher_back_guard_asks(dacpage_screen); // R1 fork 1.4.2: the swipe home asks too
 
 	poll_timer = lv_timer_create(poll_cb, 500, NULL);
 	pagetimer_bind(poll_timer, dacpage_screen, NULL);

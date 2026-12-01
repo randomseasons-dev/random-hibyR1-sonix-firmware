@@ -52,6 +52,8 @@ static lv_obj_t *charge_note;
 static lv_obj_t *axp_limit_switch, *axp_current_switch; // the R1's two, instead of the slider
 // R1 fork: the two steps under the charge limit switch.
 static lv_obj_t *axp_limit_pills, *axp_pill_80, *axp_pill_90;
+// R1 fork 1.4.2: the battery voltage and the charger's target, read only.
+static lv_obj_t *battery_info;
 
 // --- reading the saved values ---
 
@@ -87,6 +89,51 @@ static int standby_after_index(void) {
 		}
 	}
 	return STANDBY_AFTER_COUNT - 1;
+}
+
+// R1 fork 1.4.2: what the battery and the charger actually hold, so the charge
+// limit can be checked against the battery itself and not against the
+// percentage, which is the PMIC's own estimate. Reads two sysfs files and one
+// PMIC register, writes nothing.
+static void battery_info_refresh(void) {
+	if (!battery_info) {
+		return;
+	}
+	char text[200];
+	int mv = read_battery_millivolts();
+	int target = axpcharge_target_mv();
+	const char *state = axpcharge_holding()		? tr("power_battery_held")
+						: read_battery_charging() ? tr("power_battery_charging")
+												  : tr("power_battery_not_charging");
+	char volts[16], target_volts[16];
+	if (mv > 0) {
+		snprintf(volts, sizeof(volts), "%d.%02d", mv / 1000, (mv % 1000) / 10);
+	} else {
+		snprintf(volts, sizeof(volts), "-");
+	}
+	if (target > 0) {
+		snprintf(target_volts, sizeof(target_volts), "%d.%02d", target / 1000, (target % 1000) / 10);
+	} else {
+		snprintf(target_volts, sizeof(target_volts), "-");
+	}
+	char line1[64], line2[64];
+	snprintf(line1, sizeof(line1), tr("power_battery_voltage"), volts);
+	snprintf(line2, sizeof(line2), tr("power_battery_target"), target_volts);
+	snprintf(text, sizeof(text), "%s (%s)\n%s", line1, state, line2);
+	lv_label_set_text(battery_info, text);
+}
+
+// Every two seconds, only while the page is on screen.
+static void battery_info_timer_cb(lv_timer_t *t) {
+	(void)t;
+	if (lv_screen_active() == powersettings_screen) {
+		battery_info_refresh();
+	}
+}
+
+static void battery_info_loaded_cb(lv_event_t *e) {
+	(void)e;
+	battery_info_refresh();
 }
 
 // --- applying them ---
@@ -324,6 +371,14 @@ void powersettings_init(gui_config_t *cfg) {
 		lv_obj_set_style_text_font(limit_note, &font_ui_22, 0);
 		lv_label_set_text(limit_note, tr("power_charge_limit_80_note"));
 		settingsrow_toggle(container, "power_charge_500ma", &axp_current_switch, axp_current_toggled_cb);
+		battery_info = lv_label_create(container);
+		lv_label_set_long_mode(battery_info, LV_LABEL_LONG_WRAP);
+		lv_obj_set_width(battery_info, lv_pct(100));
+		lv_obj_add_style(battery_info, &theme_style_text_dim, 0);
+		lv_obj_set_style_text_font(battery_info, &font_ui_22, 0);
+		battery_info_refresh();
+		lv_obj_add_event_cb(powersettings_screen, battery_info_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+		lv_timer_create(battery_info_timer_cb, 2000, NULL);
 	} else {
 		settingsrow_slider(container, "power_charge_limit", CHARGE_LIMIT_COUNT, &charge_value, &charge_slider,
 						   charge_changed_cb);

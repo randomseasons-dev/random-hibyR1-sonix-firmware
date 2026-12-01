@@ -281,6 +281,23 @@ static const char *or_null(const char *s) { return s[0] ? s : NULL; }
 
 const char *streamkeys_qobuz_app_id(void) { return or_null(qobuz_app_id); }
 const char *streamkeys_qobuz_app_secret(void) { return or_null(qobuz_app_secret); }
+// R1 fork 1.4.2: the Tidal keys from a plain file on the card, read once the
+// card is mounted (streamkeys_init() runs before it is). Whatever the file
+// holds replaces what the image carried; a missing file changes nothing. The
+// log says only whether the Tidal pair is complete, never the values.
+void streamkeys_load_card(const char *card_root) {
+	if (!card_root || !card_root[0]) {
+		return;
+	}
+	char path[512];
+	snprintf(path, sizeof(path), "%s/%s", card_root, STREAMKEYS_CARD_FILE);
+	if (!load(path)) {
+		return;
+	}
+	printf("streamkeys: from %s -- Tidal %s\n", path,
+		   tidal_client_id[0] && tidal_client_secret[0] ? "yes" : "no (needs client_id and client_secret under [tidal])");
+}
+
 const char *streamkeys_tidal_client_id(void) { return or_null(tidal_client_id); }
 const char *streamkeys_tidal_client_secret(void) { return or_null(tidal_client_secret); }
 

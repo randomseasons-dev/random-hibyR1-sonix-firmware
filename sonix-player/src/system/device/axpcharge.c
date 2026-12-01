@@ -260,3 +260,16 @@ bool axpcharge_reg_read(uint8_t reg, uint8_t *value) { return axp_read(reg, valu
 bool axpcharge_reg_write(uint8_t reg, uint8_t value) { return axp_write(reg, value); }
 
 #endif /* HOST_BUILD */
+
+// R1 fork 1.4.2: the charge target voltage the PMIC holds right now (REG64h
+// bits 2:0, the same table as above: 1 4.00 V, 2 4.10 V, 3 4.20 V, 4 4.35 V,
+// 5 4.40 V), read only. -1 when the PMIC does not answer or holds a value
+// outside that table.
+int axpcharge_target_mv(void) {
+	static const int MV[8] = {-1, 4000, 4100, 4200, 4350, 4400, -1, -1};
+	uint8_t v;
+	if (!axpcharge_reg_read(0x64, &v)) {
+		return -1;
+	}
+	return MV[v & 0x07u];
+}

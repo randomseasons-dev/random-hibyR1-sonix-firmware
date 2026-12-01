@@ -17,6 +17,7 @@ bool gbinput_start(const gbinput_zone_t *zones, int count, void (*on_menu)(void)
 }
 void gbinput_stop(void) {}
 bool gbinput_active(void) { return false; }
+void gbinput_set_home_cb(void (*on_home)(void)) { (void)on_home; }
 void gbinput_set_glass(int width, int height) {
 	(void)width;
 	(void)height;
@@ -53,6 +54,9 @@ static volatile bool active_flag;
 static gbinput_zone_t zones[MAX_ZONES];
 static int zone_count;
 static void (*menu_cb)(void);
+static void (*volatile home_cb)(void); // R1 fork 1.4.2
+
+void gbinput_set_home_cb(void (*on_home)(void)) { home_cb = on_home; }
 
 // The screen size raw coordinates are mapped onto, set by gbinput_set_glass().
 // Defaults to the R3 Pro II's panel. (Not panel_: PANEL_H is panel.h's guard.)
@@ -216,6 +220,12 @@ static void *reader_thread(void *arg) {
 	bool btn_touch_down = true;
 	bool saw_btn_touch = false;
 
+	// R1 fork 1.4.2: the swipe home (see gbinput.h).
+	bool home_clear = true;	 // nothing was on the glass in the last packet
+	bool home_armed = false; // one finger landed in the bottom strip
+	bool home_ready = false; // ...and has moved far enough up
+	int home_start_x = 0, home_start_y = 0;
+
 	memset(pending, 0, sizeof(pending));
 
 	while (!stop_flag) {
@@ -345,6 +355,65 @@ static void *reader_thread(void *arg) {
 			if (saw_btn_touch && !btn_touch_down) {
 				mask = 0;
 				memset(held, 0, sizeof(held));
+			}
+
+			// R1 fork 1.4.2: the swipe home. The finger is followed while it is
+			// the only one on the glass; it fires when it is lifted, so the
+			// touch that is still down cannot land on the menu underneath.
+			{
+				int n = 0, cx = 0, cy = 0;
+				if (!(saw_btn_touch && !btn_touch_down)) {
+					if (protocol_b) {
+						for (int s = 0; s < GBINPUT_MAX_CONTACTS; s++) {
+							if (slots[s].used) {
+								n++;
+								to_screen(slots[s].x, slots[s].y, &cx, &cy);
+							}
+						}
+					} else if (hold_missing) {
+						for (int h = 0; h < GBINPUT_MAX_CONTACTS; h++) {
+							if (held[h].used) {
+								n++;
+								to_screen(held[h].x, held[h].y, &cx, &cy);
+							}
+						}
+					} else {
+						for (int s = 0; s < pending_count; s++) {
+							n++;
+							to_screen(pending[s].x, pending[s].y, &cx, &cy);
+						}
+					}
+				}
+
+				if (n == 0) {
+					if (home_armed && home_ready && home_cb) {
+						home_cb();
+					}
+					home_armed = false;
+					home_ready = false;
+					home_clear = true;
+				} else {
+					if (home_clear && n == 1 && cy >= glass_h - GBINPUT_HOME_EDGE_PX) {
+						home_armed = true;
+						home_ready = false;
+						home_start_x = cx;
+						home_start_y = cy;
+					}
+					home_clear = false;
+					if (home_armed && n != 1) {
+						home_armed = false; // a second finger: this is play
+						home_ready = false;
+					}
+					if (home_armed) {
+						mask = 0; // the swiping finger presses nothing
+						int up = home_start_y - cy;
+						int side = cx - home_start_x;
+						if (side < 0) {
+							side = -side;
+						}
+						home_ready = up >= GBINPUT_HOME_TRIGGER_PX && up > side;
+					}
+				}
 			}
 
 			// Menu fires on the rising edge: a finger resting there counts once,

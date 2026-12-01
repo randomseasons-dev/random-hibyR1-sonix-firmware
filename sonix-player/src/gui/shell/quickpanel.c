@@ -1,6 +1,8 @@
 #include "quickpanel.h"
 
+#include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "src/gui/wireless/airplay.h"
@@ -609,9 +611,138 @@ static void expand_handle_clicked_cb(lv_event_t *e) {
 	expand_to(expand_h > 0 ? 0 : expand_full, true);
 }
 
+// ---------------------------------------------------------------------------
+// R1 fork 1.4.2: the cover of what is playing, blurred, behind the sheet
+// ---------------------------------------------------------------------------
+//
+// The same treatment as the words' background in the player (cover_blur_fill:
+// centre-cropped to the sheet, blurred and dimmed), made off the interface
+// thread from a copy of the player's cover, and only when the cover has changed
+// since the last one: opening the sheet again on the same song costs nothing.
+// Over it, a veil in the theme's own page colour, so the theme's text keeps
+// its contrast in light and dark themes alike, and the two cards let a little
+// of it through. With nothing playing, or a track without artwork, the sheet is
+// the plain theme colour it always was.
+
+static lv_obj_t *bg_image; // the blurred cover
+static lv_obj_t *bg_tint;  // the theme-coloured veil over it
+static cover_image_t bg_pic;
+static unsigned bg_shown_generation;
+static unsigned bg_asked_generation;
+static bool bg_asked_any;
+
+typedef struct {
+	unsigned generation;
+	int w, h;
+	cover_image_t src;
+	cover_image_t out;
+} qp_bg_job_t;
+
+static void bg_show(bool on) {
+	if (!bg_image) {
+		return;
+	}
+	lv_obj_set_hidden(bg_image, !on);
+	lv_obj_set_hidden(bg_tint, !on);
+	lv_opa_t card_opa = on ? LV_OPA_80 : LV_OPA_COVER;
+	if (controls_card) {
+		lv_obj_set_style_bg_opa(controls_card, card_opa, 0);
+	}
+	if (np_card) {
+		lv_obj_set_style_bg_opa(np_card, card_opa, 0);
+	}
+}
+
+static void bg_refresh(void);
+
+static void bg_arrived(void *user) {
+	qp_bg_job_t *job = user;
+	unsigned now = 0;
+	player_current_cover(&now);
+	if (job->generation == now && job->out.pixels) {
+		lv_image_set_src(bg_image, NULL);
+		cover_free(&bg_pic);
+		bg_pic = job->out;
+		bg_pic.dsc.data = bg_pic.pixels; // struct moved, buffer didn't
+		lv_image_set_src(bg_image, &bg_pic.dsc);
+		bg_shown_generation = job->generation;
+		bg_show(true);
+	} else {
+		cover_free(&job->out);
+		// The song changed while this one was being made: catch up if the
+		// sheet is up.
+		if (quickpanel_is_open()) {
+			bg_refresh();
+		}
+	}
+	free(job);
+}
+
+static void *bg_worker(void *arg) {
+	qp_bg_job_t *job = arg;
+	cover_blur_fill(&job->src, job->w, job->h, &job->out);
+	cover_free(&job->src);
+	if (!gui_post(bg_arrived, job)) {
+		cover_free(&job->out);
+		free(job);
+	}
+	return NULL;
+}
+
+static void bg_refresh(void) {
+	if (!bg_image) {
+		return;
+	}
+	unsigned generation = 0;
+	const cover_image_t *cover = player_current_cover(&generation);
+	if (!cover || !cover->pixels || !cover->dsc.data_size) {
+		bg_show(false);
+		lv_image_set_src(bg_image, NULL);
+		cover_free(&bg_pic);
+		return;
+	}
+	if (bg_pic.pixels && bg_shown_generation == generation) {
+		bg_show(true);
+		return;
+	}
+	// Another song's blur is not shown under this one while it is made.
+	bg_show(false);
+	if (bg_asked_any && bg_asked_generation == generation) {
+		return; // already being made
+	}
+
+	qp_bg_job_t *job = calloc(1, sizeof(*job));
+	if (!job) {
+		return;
+	}
+	size_t size = cover->dsc.data_size;
+	job->src = *cover;
+	job->src.pixels = malloc(size);
+	if (!job->src.pixels) {
+		free(job);
+		return;
+	}
+	memcpy(job->src.pixels, cover->pixels, size);
+	job->src.dsc.data = job->src.pixels;
+	job->generation = generation;
+	job->w = (int)lv_obj_get_width(panel);
+	job->h = panel_h;
+
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, bg_worker, job) == 0) {
+		pthread_detach(thread);
+		bg_asked_generation = generation;
+		bg_asked_any = true;
+	} else {
+		cover_free(&job->src);
+		free(job);
+	}
+}
+
 // Everything the sheet has to freshen before it becomes visible, whether it is
 // being animated in or dragged in a pixel at a time.
 static void panel_prepare(void) {
+	bg_refresh(); // R1 fork 1.4.2
 	long max = power_get_max_brightness();
 	if (max <= 0) {
 		max = 100;
@@ -1030,12 +1161,14 @@ static uint8_t parse_list(const char *saved, uint8_t *out, uint8_t cap, bool *pl
 
 // R1 fork: the buttons of the features taken out of this build.
 static bool button_removed(quickpanel_button_t b) {
-	return b == QP_BTN_AIRPLAY || b == QP_BTN_SONIXLINK || b == QP_BTN_WIFI_TRANSFER;
+	return b == QP_BTN_SONIXLINK || b == QP_BTN_WIFI_TRANSFER;
 }
 
-// R1 fork: the buttons this build adds.
+// R1 fork: the buttons this build adds, and AirPlay, back in 1.4.2 after
+// 1.4.0 took it out: a panel saved while it was gone does not mention it, and
+// it goes into the first empty place like a new one.
 static bool r1_new_button(quickpanel_button_t b) {
-	return b == QP_BTN_ALWAYS_ON || b == QP_BTN_SHUFFLE_SONGS || b == QP_BTN_SHUFFLE_ALBUMS;
+	return b == QP_BTN_ALWAYS_ON || b == QP_BTN_SHUFFLE_SONGS || b == QP_BTN_SHUFFLE_ALBUMS || b == QP_BTN_AIRPLAY;
 }
 
 static void order_load(void) {
@@ -1129,7 +1262,7 @@ static void order_load(void) {
 		}
 	}
 
-	// R1 fork: AirPlay, SonixLink and Wi-Fi transfer are removed. Their place in
+	// R1 fork: SonixLink and Wi-Fi transfer are removed. Their place in
 	// the grid becomes an empty one and they leave the list of unused buttons,
 	// so neither the panel nor its settings page offers them.
 	for (int i = 0; i < QP_SLOT_COUNT; i++) {
@@ -2260,6 +2393,27 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(panel, panel_drag_cb, LV_EVENT_PRESSING, NULL);
 	lv_obj_add_event_cb(panel, panel_drag_cb, LV_EVENT_RELEASED, NULL);
 	lv_obj_add_event_cb(panel, panel_drag_cb, LV_EVENT_PRESS_LOST, NULL);
+
+	// R1 fork 1.4.2: the blurred cover and its veil, first so they are drawn
+	// under everything else, over the whole sheet including its padding.
+	bg_image = lv_image_create(panel);
+	lv_obj_set_ignore_layout(bg_image, true);
+	lv_obj_remove_flag(bg_image, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_pos(bg_image, -cfg->padding, -PANEL_PAD_TOP(cfg));
+	lv_obj_set_size(bg_image, cfg->screen_width, panel_h);
+	lv_obj_set_hidden(bg_image, true);
+	bg_tint = lv_obj_create(panel);
+	lv_obj_set_ignore_layout(bg_tint, true);
+	lv_obj_remove_flag(bg_tint, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_scrollable(bg_tint, false);
+	lv_obj_set_pos(bg_tint, -cfg->padding, -PANEL_PAD_TOP(cfg));
+	lv_obj_set_size(bg_tint, cfg->screen_width, panel_h);
+	lv_obj_add_style(bg_tint, &theme_style_screen, 0);
+	lv_obj_set_style_bg_opa(bg_tint, LV_OPA_50, 0);
+	lv_obj_set_style_radius(bg_tint, 0, 0);
+	lv_obj_set_style_border_width(bg_tint, 0, 0);
+	lv_obj_set_style_pad_all(bg_tint, 0, 0);
+	lv_obj_set_hidden(bg_tint, true);
 
 	// Two equal cards stacked under the status bar: a small gap above the first,
 	// one between them, a strip at the bottom for the close line, and the rest

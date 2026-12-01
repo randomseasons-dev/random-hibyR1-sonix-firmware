@@ -342,6 +342,19 @@ a `.bin` holds.
 This keeps the keys out of plain sight, not out of reach: the key is inside
 `sonix_player`, and whoever takes the binary apart can get them back.
 
+R1 fork: the Tidal keys can also come from a plain `tidal-keys.ini` in the root
+of the microSD card, read at startup once the card is mounted (restart after
+adding or changing it). Same shape as the example file:
+
+```ini
+[tidal]
+client_id = ...
+client_secret = ...
+```
+
+What it holds replaces the keys the image carries. The log only says whether
+the pair is complete, never the values.
+
 ### What it needs installed
 
 ```bash
@@ -584,7 +597,6 @@ sonix-player/
 │   │   │   ├── lastfm/              last.fm scrobbling
 │   │   │   ├── library/             index, tag reading, cover art, playlists, audiobooks, lyrics and
 │   │   │   │                        LRCLIB, play counts
-│   │   │   ├── listenbrainz/        ListenBrainz scrobbling
 │   │   │   ├── net/                 HTTP, TLS, HLS, mDNS, transfer page
 │   │   │   ├── playback/            queue, play history, device state, audiobooks, sleep timers
 │   │   │   ├── remote/              AirPlay, DLNA, SonixLink

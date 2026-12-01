@@ -57,6 +57,15 @@
 // not an error.
 void streamkeys_init(void);
 
+// R1 fork 1.4.2: the keys file the user puts in the root of the card, plain
+// text in the same INI shape as streaming-keys.ini.example:
+//   [tidal]
+//   client_id = ...
+//   client_secret = ...
+// Read once the card is mounted; what it holds replaces the image's keys.
+#define STREAMKEYS_CARD_FILE "tidal-keys.ini"
+void streamkeys_load_card(const char *card_root);
+
 // NULL when absent. The pointers stay valid for the life of the program.
 const char *streamkeys_qobuz_app_id(void);
 const char *streamkeys_qobuz_app_secret(void);

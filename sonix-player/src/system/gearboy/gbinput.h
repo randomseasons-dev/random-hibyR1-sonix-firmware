@@ -61,4 +61,15 @@ void gbinput_stop(void);
 
 bool gbinput_active(void);
 
+// R1 fork 1.4.2: the swipe home while a game runs. One finger that lands in the
+// bottom GBINPUT_HOME_EDGE_PX of the glass, moves up at least
+// GBINPUT_HOME_TRIGGER_PX (more up than sideways) and is lifted calls `on_home`
+// once, on the reader thread (go through gui_post()). While such a finger is on
+// the glass it presses no Game Boy button. The strip matches
+// SWITCHER_HOME_EDGE_PX in the GUI. Set before gbinput_start(); NULL turns it
+// off.
+#define GBINPUT_HOME_EDGE_PX 24
+#define GBINPUT_HOME_TRIGGER_PX 60
+void gbinput_set_home_cb(void (*on_home)(void));
+
 #endif /* GBINPUT_H */

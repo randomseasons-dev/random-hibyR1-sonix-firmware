@@ -152,6 +152,11 @@ void tidal_init(void);
 // and the menu entry has to say so instead of trying and failing.
 bool tidal_configured(void);
 
+// R1 fork 1.4.2: takes the application keys again from streamkeys, after
+// streamkeys_load_card() has read the card. Nothing else changes: a saved
+// session stays, and is usable as soon as the keys are there.
+void tidal_reload_keys(void);
+
 bool tidal_logged_in(void);
 const char *tidal_display_name(void); // empty when not logged in
 

@@ -240,6 +240,9 @@ static int audiobook_skip_shown_forward; // for, so changing the setting repaint
 static bool audiobook_mode_valid;   // false until the first apply, so it paints once
 
 static cover_image_t current_cover;	   // pixels currently referenced by cover_img
+// R1 fork 1.4.2: bumped whenever current_cover changes, so the control centre
+// knows when its blurred copy is stale.
+static unsigned current_cover_generation;
 static cover_image_t current_backdrop; // upside-down blurred copy behind the controls
 static int cover_box_w, cover_box_h;   // the artwork spans the full screen width
 
@@ -3461,6 +3464,7 @@ static void reload_cover(const char *filepath) {
 		lv_image_set_src(studio_bg, NULL); // Studio's points at the backdrop freed below
 	}
 	cover_free(&current_cover);
+	current_cover_generation++;
 	cover_free(&current_backdrop);
 	bar_over_player_update();
 
@@ -3600,6 +3604,7 @@ static void apply_cover_result(void) {
 
 		current_cover = new_cover;
 		current_cover.dsc.data = current_cover.pixels; // struct moved, buffer didn't
+		current_cover_generation++;
 
 		lv_image_set_src(cover_img, &current_cover.dsc);
 		lv_obj_set_size(cover_img, current_cover.dsc.header.w, current_cover.dsc.header.h);
@@ -4974,6 +4979,14 @@ static void sheet_move_to(int x, bool animate) {
 bool player_sheet_is_open(void) { return sheet_open; }
 
 bool player_sheet_drag_active(void) { return drag_committed; }
+
+// R1 fork 1.4.2: see player.h.
+const cover_image_t *player_current_cover(unsigned *generation) {
+	if (generation) {
+		*generation = current_cover_generation;
+	}
+	return current_cover.pixels ? &current_cover : NULL;
+}
 
 // The status bar over the open player, when it stays up there: blurring the
 // cover under it, on nothing in Studio -- the blurred picture behind

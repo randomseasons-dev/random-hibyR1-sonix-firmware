@@ -265,10 +265,23 @@ static void menu_on_gui_thread(void *unused) {
 
 static void menu_requested(void) { gui_post(menu_on_gui_thread, NULL); }
 
+// R1 fork 1.4.2: the swipe home, from the reader thread. Leaving the page is
+// what stops the game (screen_unloaded_cb), the same as Exit in the menu.
+static void home_on_gui_thread(void *unused) {
+	(void)unused;
+	if (menu_layer) {
+		lv_obj_set_hidden(menu_layer, true);
+	}
+	switcher_go_home();
+}
+
+static void home_requested(void) { gui_post(home_on_gui_thread, NULL); }
+
 // Takes the touchscreen back after the menu handed it to LVGL.
 static void grab_glass(void) {
 	gbinput_zone_t zones[16];
 	int n = build_zones(zones, 16);
+	gbinput_set_home_cb(home_requested);
 	if (!gbinput_start(zones, n, menu_requested)) {
 		fprintf(stderr, "gearboyplay: single-finger controls (multitouch not available)\n");
 	}

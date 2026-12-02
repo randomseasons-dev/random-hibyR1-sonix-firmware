@@ -3630,6 +3630,8 @@ void bluetooth_set_ldac_quality(const char *mode) {
 	post_job(&job);
 }
 
+bool bluetooth_receiver_profile_on(void) { return receiver_profile_wanted(); }
+
 void bluetooth_set_receiver_profile(bool on) {
 	pthread_mutex_lock(&lock);
 	bool changed = g_receiver_profile != on;

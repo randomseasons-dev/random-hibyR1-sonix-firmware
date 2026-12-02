@@ -328,6 +328,9 @@ void bluetooth_notify_volume(int percent);
 // playing are asked for their stream again, and a phone or computer already
 // linked is asked to stream here when it goes on.
 void bluetooth_set_receiver_profile(bool on);
+// R1 fork 1.4.3: whether the receiver page has asked for it (true from the
+// page's arrival until it is left).
+bool bluetooth_receiver_profile_on(void);
 
 // Turns on bluetoothd's debug lines if it is running, for the Bluetooth log
 // (btlog.h). They stay on until bluetoothd is next started; with the log off

@@ -671,9 +671,15 @@ static void park_wifi_now(void) {
 //
 // SonixLink switched on counts, as it does for the Wi-Fi radio: a phone can
 // reach it over Bluetooth, and a parked radio is one the phone cannot find.
+//
+// R1 fork 1.4.3: the receiver page open counts too. It waits for a phone, and
+// a radio parked under it with the screen dark leaves nothing for the phone to
+// find. This holds the radio only; the automatic shutdown still counts only
+// sound actually arriving (player_is_busy), so a page left open with the phone
+// silent still switches off on its timer.
 static bool bluetooth_in_use(void) {
 	return bluetooth_audio_active() || bluetooth_connected_device(NULL) || bluetooth_scan_running() ||
-		   bluetooth_busy() || sonixlink_get_enabled();
+		   bluetooth_busy() || sonixlink_get_enabled() || bluetooth_receiver_profile_on();
 }
 
 // Whether the player has anything on. This is what holds the shutdown timer at

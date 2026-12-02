@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
@@ -254,6 +255,9 @@ static void loaded_cb(lv_event_t *e) {
 	// The A2DP sink exists only while this page is open (bluetooth.h): a phone
 	// connects to it from here on.
 	bluetooth_set_receiver_profile(true);
+	// R1 fork 1.4.3: visible to a phone searching for it while this page is
+	// open, as on the Bluetooth page.
+	bluetooth_set_discoverable(true);
 	last_serial = (unsigned)-1;
 	// Arriving is the switch: there is nothing else this page does, so a toggle
 	// on it would only repeat what opening it already said.
@@ -270,6 +274,11 @@ static void unloaded_cb(lv_event_t *e) {
 	// holding a stream nobody can see.
 	btreceiver_stop();
 	bluetooth_set_receiver_profile(false);
+	// Back to the Bluetooth page keeps the player visible (that page asks for
+	// it itself); anywhere else hides it again.
+	if (lv_screen_active() != btsettings_screen) {
+		bluetooth_set_discoverable(false);
+	}
 }
 
 void btreceiverpage_init(gui_config_t *cfg) {

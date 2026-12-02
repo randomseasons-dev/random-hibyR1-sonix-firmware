@@ -735,7 +735,12 @@ static void screen_unloaded_cb(lv_event_t *e) {
 		rename_layer_hide();
 	}
 	lv_timer_pause(poll_timer);
-	bluetooth_set_discoverable(false);
+	// R1 fork 1.4.3: the receiver page is reached from here and a phone has to
+	// find the player there too, so going to it leaves the player visible; the
+	// receiver page hides it again when it is left.
+	if (lv_screen_active() != btreceiverpage_screen) {
+		bluetooth_set_discoverable(false);
+	}
 	if (bluetooth_scan_running()) {
 		bluetooth_scan_stop(); // a scan nobody is watching only costs battery
 	}

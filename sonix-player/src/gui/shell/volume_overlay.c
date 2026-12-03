@@ -9,9 +9,12 @@
 #include "src/gui/shell/theme.h"
 #include "src/system/audio/alsa-controls.h"
 
-// GNOME's OSD look: a rounded pill, icon on the left, a slim scale, the number
-// on the right. The scale is a real slider, so the level can be dragged with a
-// finger while the pill is up.
+// GNOME's OSD look: a rounded pill, the number, a slim scale. The scale is a
+// real slider, so the level can be dragged with a finger while the pill is up.
+//
+// R1 fork 1.4.4: no icon (the scale takes its room), shown on every screen the
+// volume keys are used on, and the scale runs from 0 to the volume limit of
+// the output in use rather than to 100, so the whole width is usable.
 //
 // The pill follows the theme rather than being dark in both: it sits over the
 // controls block as well as over artwork, and a fixed dark pill would be the
@@ -22,15 +25,10 @@
 #define OVERLAY_RADIUS (OVERLAY_HEIGHT / 2)
 #define OVERLAY_HIDE_MS 1600
 
-// Where the icon changes: silent, quiet, loud.
-#define VOLUME_LOW_PERCENT 1
-#define VOLUME_HIGH_PERCENT 55
-
 static lv_obj_t *overlay;
 // Invisible and full-screen, and it takes no input: a tap or a drag anywhere
 // but the pill goes through to the page underneath.
 static lv_obj_t *veil;
-static lv_obj_t *overlay_icon;
 static lv_obj_t *overlay_slider;
 static lv_obj_t *overlay_label;
 static lv_timer_t *hide_timer;
@@ -58,9 +56,6 @@ static void apply_theme(void) {
 	lv_obj_set_style_bg_color(overlay, theme()->panel, 0);
 	lv_obj_set_style_bg_opa(overlay, LV_OPA_90, 0);
 
-	lv_obj_set_style_image_recolor(overlay_icon, theme()->text_primary, 0);
-	lv_obj_set_style_image_recolor_opa(overlay_icon, LV_OPA_COVER, 0);
-
 	apply_label_color(shown_percent);
 
 	// The unfilled part of the scale: the text colour at low opacity reads as
@@ -85,14 +80,20 @@ static void hide_cb(lv_timer_t *timer) {
 	lv_timer_pause(hide_timer);
 }
 
-static void set_icon_for(int percent) {
-	const lv_image_dsc_t *icon = &icon_volume_high;
-	if (percent < VOLUME_LOW_PERCENT) {
-		icon = &icon_volume_mute;
-	} else if (percent < VOLUME_HIGH_PERCENT) {
-		icon = &icon_volume_low;
+// The scale ends at the highest level the output in use can be set to: the
+// volume limit's ceiling when it is on, else 100. Never under 1, so the slider
+// always has a range.
+static void apply_range(void) {
+	int top = volume_ceiling_now();
+	if (top < 1) {
+		top = 1;
 	}
-	lv_image_set_src(overlay_icon, icon);
+	if (top > 100) {
+		top = 100;
+	}
+	if ((int)lv_slider_get_max_value(overlay_slider) != top) {
+		lv_slider_set_range(overlay_slider, 0, top);
+	}
 }
 
 // The finger moved the slider: apply it and keep the pill up.
@@ -107,7 +108,6 @@ static void slider_changed_cb(lv_event_t *e) {
 	// ignored would be the one thing on screen saying otherwise.
 	percent = get_volume_percent();
 	lv_slider_set_value(overlay_slider, percent, LV_ANIM_OFF);
-	set_icon_for(percent);
 	shown_percent = percent;
 	lv_label_set_text_fmt(overlay_label, "%d", percent);
 	apply_label_color(percent);
@@ -122,11 +122,13 @@ static bool allowed_outside_player;
 void volume_overlay_allow_outside_player(bool allow) { allowed_outside_player = allow; }
 
 void volume_overlay_show(int percent) {
-	// The screensaver is the third place with no status bar, and the one where
-	// the level is most likely to be moved: the screen has just lit up, the
-	// music is playing, and the keys are the only thing being touched.
-	bool over_saver = screensaver_is_visible();
-	if (!overlay || !(player_sheet_is_open() || allowed_outside_player || over_saver)) {
+	// R1 fork 1.4.4: on every screen. It used to show only over the player,
+	// the screensaver and the pages that asked for it (the status bar's
+	// number was meant to do elsewhere), which made the keys look dead on the
+	// main menu and most settings pages. allowed_outside_player is kept so its
+	// callers need no change, and has no effect now.
+	(void)allowed_outside_player;
+	if (!overlay) {
 		return;
 	}
 
@@ -137,7 +139,6 @@ void volume_overlay_show(int percent) {
 		percent = 100;
 	}
 
-	set_icon_for(percent);
 	shown_percent = percent;
 
 	// Re-read the palette each time, so a theme or accent change shows up
@@ -146,6 +147,7 @@ void volume_overlay_show(int percent) {
 
 	// Never yank the knob out from under a finger.
 	if (!lv_obj_has_state(overlay_slider, LV_STATE_PRESSED)) {
+		apply_range(); // the limit or the output may have changed since last time
 		lv_slider_set_value(overlay_slider, percent, LV_ANIM_OFF);
 	}
 	lv_label_set_text_fmt(overlay_label, "%d", percent);
@@ -190,10 +192,7 @@ void volume_overlay_init(gui_config_t *cfg) {
 	lv_obj_set_flex_flow(overlay, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(overlay, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	overlay_icon = lv_image_create(overlay);
-	lv_image_set_src(overlay_icon, &icon_volume_high);
-
-	// The number rides right beside the glyph; the scale takes the rest.
+	// The number on the left; the scale takes the rest.
 	overlay_label = lv_label_create(overlay);
 	lv_label_set_text(overlay_label, "0");
 	lv_obj_set_style_text_font(overlay_label, &font_ui_24, 0);

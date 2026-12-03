@@ -868,6 +868,11 @@ static const char *const LIMIT_KEYS[VOLUME_OUTPUT_COUNT] = {
 	[VOLUME_OUTPUT_PHONES] = "volume_limit_phones",
 	[VOLUME_OUTPUT_BALANCED] = "volume_limit_balanced",
 	[VOLUME_OUTPUT_USB] = "volume_limit_usb",
+	// R1 fork 1.4.4: Bluetooth too. The level here is the one the headphones
+	// are told over AVRCP (volume sync) or the stream is attenuated to, so a
+	// ceiling on it holds; a request from the headphones above it is brought
+	// down and the lower level sent back to them by set_volume_percent().
+	[VOLUME_OUTPUT_BLUETOOTH] = "volume_limit_bluetooth",
 };
 
 static int limit_clamp_value(int percent) {
@@ -903,6 +908,8 @@ bool volume_limit_enabled(void) {
 	limit_load();
 	return limit_on;
 }
+
+int volume_ceiling_now(void) { return limit_ceiling(profile_out); }
 
 int volume_limit(volume_output_t out) {
 	limit_load();
@@ -945,6 +952,7 @@ void volume_limit_set_enabled(bool on) {
 		limit_enforce(VOLUME_OUTPUT_PHONES);
 		limit_enforce(VOLUME_OUTPUT_BALANCED);
 		limit_enforce(VOLUME_OUTPUT_USB);
+		limit_enforce(VOLUME_OUTPUT_BLUETOOTH);
 		volume_profile_persist();
 	}
 }

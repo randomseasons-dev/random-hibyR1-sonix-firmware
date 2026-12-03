@@ -99,7 +99,11 @@ void switcher_set_player_return(lv_obj_t *screen);
 // R1 fork 1.4.2: swipe up from the bottom edge to go home (the main menu).
 // The strip, in pixels from the bottom of the panel, where the swipe starts.
 // The games keep their own touch out of it.
-#define SWITCHER_HOME_EDGE_PX 24
+// R1 fork 1.4.4: 36 (was 24) -- the panel often reports the first contact a
+// little above where the finger really is, and a press counted just outside
+// the strip was a swipe silently ignored. Only an upward swipe uses it; a tap
+// here still reaches the page.
+#define SWITCHER_HOME_EDGE_PX 36
 // An object carrying this flag, and everything inside it, never starts the
 // swipe: the on-screen keyboard's tray.
 #define SWITCHER_NO_HOME_FLAG LV_OBJ_FLAG_USER_1

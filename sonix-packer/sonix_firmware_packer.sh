@@ -400,11 +400,22 @@ done
 [ -n "$BUILDABLE" ] || die "no stock firmware to start from. Put at least one of
   r3proii_original.upt / r1_original.upt next to this script."
 
-BUILD_STAMP="$(get_stamp "$PLAYER_BIN")"
+BIN_STAMP="$(get_stamp "$PLAYER_BIN")"
 TODAY="$(date +%d%m%Y)"
-say "    binary:  sonix_player, $(get_size "$PLAYER_BIN") bytes, built $BUILD_STAMP"
-if [ "${BUILD_STAMP:0:8}" != "$TODAY" ]; then
+say "    binary:  sonix_player, $(get_size "$PLAYER_BIN") bytes, built $BIN_STAMP"
+if [ "${BIN_STAMP:0:8}" != "$TODAY" ]; then
 	warn "sonix_player was not built today; build_version will still say when it was."
+fi
+# R1 fork 1.4.4: a build system may hand over a readable stamp (version, date,
+# commit) in SONIX_BUILD_STAMP. Only letters, digits, space, dot, colon and
+# dash are taken, since it goes into a sed replacement below.
+BUILD_STAMP="$BIN_STAMP"
+if [ -n "${SONIX_BUILD_STAMP:-}" ]; then
+	if printf '%s' "$SONIX_BUILD_STAMP" | grep -qE '^[A-Za-z0-9 .:-]{1,60}$'; then
+		BUILD_STAMP="$SONIX_BUILD_STAMP"
+	else
+		warn "SONIX_BUILD_STAMP has characters this script does not take; using $BIN_STAMP."
+	fi
 fi
 
 # sonix_launch has to be a 32-bit little-endian MIPS executable: the launcher

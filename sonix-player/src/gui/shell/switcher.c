@@ -816,7 +816,9 @@ void back_btn_init(gui_config_t *cfg) {
 // pages -- all on the top layer), and the on-screen keyboard. The player sheet
 // counts as a page: on it the swipe closes the sheet and goes home.
 
-#define HOME_TRIGGER_PX 60
+// R1 fork 1.4.4: 32 (was 60), close to the control centre's own 24 px flick: a
+// short quick swipe counts, which is what made that gesture feel reliable.
+#define HOME_TRIGGER_PX 32
 
 // The pages whose back guard asks a question before a mode is taken down
 // (DAC mode, the Bluetooth receiver): the swipe asks the same question rather
@@ -904,6 +906,19 @@ static void home_swipe_cb(lv_event_t *e) {
 		}
 		start = p;
 		armed = true;
+		return;
+	}
+
+	// R1 fork 1.4.4: a lost press counts as the end of the swipe when it has
+	// already gone far enough, and otherwise leaves it armed for the release.
+	if (code == LV_EVENT_PRESS_LOST && armed) {
+		int32_t up = start.y - p.y;
+		int32_t side = LV_ABS(p.x - start.x);
+		if (up >= HOME_TRIGGER_PX && up > side) {
+			armed = false;
+			lv_indev_stop_processing(indev);
+			lv_async_call(home_async_cb, NULL);
+		}
 		return;
 	}
 

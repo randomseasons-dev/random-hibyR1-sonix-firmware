@@ -9,6 +9,7 @@
 #include "src/gui/bluetooth/btaudio.h"
 #include "src/gui/bluetooth/btreceiverpage.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/keyboard.h"
@@ -36,9 +37,18 @@ static lv_obj_t *found_label;
 static lv_obj_t *found_list;
 static lv_obj_t *scan_btn;
 static lv_obj_t *scan_icon;
-static lv_obj_t *receiver_btn;
-static lv_obj_t *receiver_icon;
 static lv_timer_t *poll_timer;
+
+// R1 fork 1.4.4: the Devices and Receiver tabs under the switch. The receiver
+// is shown on this page (btreceiverpage.c builds into receiver_box).
+static lv_obj_t *tab_devices;
+static lv_obj_t *tab_receiver;
+static lv_obj_t *devices_box;
+static lv_obj_t *receiver_box;
+static bool receiver_tab;
+static bool leaving_page;
+static lv_obj_t *gear_btn;
+static void show_devices(void);
 
 static uint32_t drawn_serial = 0xFFFFFFFFu;
 static bool drawn_enabled;
@@ -586,6 +596,10 @@ static void switch_changed_cb(lv_event_t *e) {
 		return;
 	}
 
+	// R1 fork 1.4.4: the receiver cannot run with the radio off.
+	if (!on && receiver_tab) {
+		show_devices();
+	}
 	bluetooth_set_enabled(on);
 	refresh_status_label();
 	rebuild_lists();
@@ -600,22 +614,144 @@ static bool radio_ready(void) {
 	return bluetooth_available() && bluetooth_get_enabled() && !bluetooth_busy();
 }
 
-// The page is a trap once it is receiving, so it is not somewhere to arrive by
-// accident with the radio off: the two things it needs are said here rather
-// than left for an empty page to imply.
-static void receiver_clicked_cb(lv_event_t *e) {
+// ---------------------------------------------------------------------------
+// R1 fork 1.4.4: the two tabs
+// ---------------------------------------------------------------------------
+
+static void tabs_draw(void) {
+	if (receiver_tab) {
+		lv_obj_add_state(tab_receiver, LV_STATE_CHECKED);
+		lv_obj_remove_state(tab_devices, LV_STATE_CHECKED);
+	} else {
+		lv_obj_add_state(tab_devices, LV_STATE_CHECKED);
+		lv_obj_remove_state(tab_receiver, LV_STATE_CHECKED);
+	}
+	lv_obj_set_hidden(devices_box, receiver_tab);
+	lv_obj_set_hidden(receiver_box, !receiver_tab);
+	// Searching and the headphone settings belong to the Devices tab; the gear
+	// on the Receiver tab would also walk out of a stream without asking.
+	if (scan_btn) {
+		lv_obj_set_hidden(scan_btn, receiver_tab);
+	}
+	if (gear_btn) {
+		lv_obj_set_hidden(gear_btn, receiver_tab);
+	}
+}
+
+// Back to the Devices tab: the receiver stops and its sink goes off.
+static void show_devices(void) {
+	btreceiverpanel_exit();
+	receiver_tab = false;
+	tabs_draw();
+}
+
+static void show_devices_async(void *user) {
+	(void)user;
+	show_devices();
+}
+
+// From the confirmation's own handler, so deferred by one turn of the loop
+// like every other change made from inside a dialog that is still closing.
+static void really_show_devices(void *user) {
+	(void)user;
+	lv_async_call(show_devices_async, NULL);
+}
+
+static void tab_devices_cb(lv_event_t *e) {
 	(void)e;
-	if (!radio_ready()) {
+	if (!receiver_tab || switcher_back_drag_active()) {
 		return;
 	}
-	// With headphones on the other end this device is the source, and receiver
-	// mode is the opposite arrangement: the output is already taken and there is
-	// nothing for a phone to stream into, so the page is not opened at all.
+	// Receiving: switching away stops the audio, and that is worth a question.
+	if (btreceiverpanel_busy()) {
+		confirm_show("btreceiver_leave_confirm", "btreceiver_leave_confirm_note", "leave", really_show_devices,
+					 NULL);
+		return;
+	}
+	show_devices();
+}
+
+// The receiver tab is not somewhere to arrive with the radio off, and with
+// headphones on the other end this device is the source -- the opposite
+// arrangement, with nothing for a phone to stream into -- so the tab is not
+// opened in either case.
+static void tab_receiver_cb(lv_event_t *e) {
+	(void)e;
+	if (receiver_tab || switcher_back_drag_active()) {
+		return;
+	}
+	if (!radio_ready()) {
+		gui_notify_popup("bt_tab_receiver_radio_off");
+		return;
+	}
 	if (bluetooth_audio_active()) {
 		gui_notify_popup("bt_disconnect_headphones_first");
 		return;
 	}
-	switch_screen(btreceiverpage_screen);
+	if (bluetooth_scan_running()) {
+		bluetooth_scan_stop();
+	}
+	receiver_tab = true;
+	tabs_draw();
+	btreceiverpanel_enter();
+}
+
+// Leaving the page while receiving asks first: the back chevron and the swipe
+// both come through here. True means "handled, stay put".
+static void leave_page_async(void *user) {
+	(void)user;
+	back_btn_cb(NULL);
+	leaving_page = false;
+}
+
+static void really_leave_page(void *user) {
+	(void)user;
+	btreceiverpanel_exit();
+	leaving_page = true;
+	lv_async_call(leave_page_async, NULL);
+}
+
+static bool page_back_guard(void) {
+	if (leaving_page || !btreceiverpanel_busy()) {
+		return false;
+	}
+	confirm_show("btreceiver_leave_confirm", "btreceiver_leave_confirm_note", "leave", really_leave_page, NULL);
+	return true;
+}
+
+static lv_obj_t *tab_button(lv_obj_t *row, const char *text, lv_event_cb_t cb) {
+	lv_obj_t *btn = lv_btn_create(row);
+	lv_obj_set_height(btn, 52);
+	lv_obj_set_flex_grow(btn, 1);
+	lv_obj_add_style(btn, &theme_style_card, 0);
+	lv_obj_add_style(btn, &theme_style_text, 0);
+	lv_obj_add_style(btn, &theme_style_accent_bg, LV_STATE_CHECKED);
+	lv_obj_set_style_text_color(btn, lv_color_white(), LV_STATE_CHECKED);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+
+	lv_obj_t *label = lv_label_create(btn);
+	lv_label_set_text(label, tr(text));
+	lv_obj_set_style_text_font(label, &font_ui_22, 0);
+	lv_obj_center(label);
+	return btn;
+}
+
+// A plain column the tab's content goes into, full width and as tall as what
+// it holds; presses still reach the page for the swipe back.
+static lv_obj_t *tab_box(lv_obj_t *container) {
+	lv_obj_t *box = lv_obj_create(container);
+	lv_obj_set_width(box, lv_pct(100));
+	lv_obj_set_height(box, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(box, 0, 0);
+	lv_obj_set_style_border_width(box, 0, 0);
+	lv_obj_set_style_pad_all(box, 0, 0);
+	lv_obj_set_style_pad_gap(box, 10, 0);
+	lv_obj_set_scrollable(box, false);
+	lv_obj_set_event_bubble(box, true);
+	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	return box;
 }
 
 static void scan_clicked_cb(lv_event_t *e) {
@@ -656,20 +792,21 @@ static void poll_cb(lv_timer_t *timer) {
 	// Scan button: disabled while the stack is still loading, faded while a
 	// sweep is running (tapping it then stops the sweep), solid otherwise.
 	bool ready = radio_ready();
-	if (scan_btn && receiver_btn) {
+	if (scan_btn) {
 		if (ready) {
 			lv_obj_remove_state(scan_btn, LV_STATE_DISABLED);
-			lv_obj_remove_state(receiver_btn, LV_STATE_DISABLED);
 		} else {
 			lv_obj_add_state(scan_btn, LV_STATE_DISABLED);
-			lv_obj_add_state(receiver_btn, LV_STATE_DISABLED);
 		}
 	}
 	if (scan_icon) {
 		lv_obj_set_style_image_opa(
 			scan_icon, !ready ? LV_OPA_20 : (bluetooth_scan_running() ? LV_OPA_50 : LV_OPA_COVER), 0);
-		lv_obj_set_style_image_opa(
-			receiver_icon, !ready ? LV_OPA_20 : (bluetooth_scan_running() ? LV_OPA_50 : LV_OPA_COVER), 0);
+	}
+	// The radio went down under the Receiver tab (the control centre, the
+	// power menu): back to Devices, which is what makes sense with it off.
+	if (receiver_tab && !on) {
+		show_devices();
 	}
 
 	// While a pairing is in flight its own watcher owns the result: consuming
@@ -735,12 +872,12 @@ static void screen_unloaded_cb(lv_event_t *e) {
 		rename_layer_hide();
 	}
 	lv_timer_pause(poll_timer);
-	// R1 fork 1.4.3: the receiver page is reached from here and a phone has to
-	// find the player there too, so going to it leaves the player visible; the
-	// receiver page hides it again when it is left.
-	if (lv_screen_active() != btreceiverpage_screen) {
-		bluetooth_set_discoverable(false);
+	// R1 fork 1.4.4: leaving the page in any way ends the receiver, and the
+	// next visit opens on the Devices tab.
+	if (receiver_tab) {
+		show_devices();
 	}
+	bluetooth_set_discoverable(false);
 	if (bluetooth_scan_running()) {
 		bluetooth_scan_stop(); // a scan nobody is watching only costs battery
 	}
@@ -797,37 +934,48 @@ static lv_obj_t *make_section(lv_obj_t *container, const char *title, lv_obj_t *
 
 void btsettings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(btsettings_screen, cfg, "bluetooth");
-	settingsrow_title_corner_slots(settingsrow_page_title(btsettings_screen), cfg, 3);
+	settingsrow_title_corner_slots(settingsrow_page_title(btsettings_screen), cfg, 2);
 
 	settingsrow_toggle(container, "bluetooth", &bt_switch, switch_changed_cb);
 	if (bluetooth_get_enabled()) {
 		lv_obj_add_state(bt_switch, LV_STATE_CHECKED);
 	}
 
-	status_label = lv_label_create(container);
+	// R1 fork 1.4.4: Devices | Receiver, right under the switch.
+	lv_obj_t *tabs = lv_obj_create(container);
+	lv_obj_set_width(tabs, lv_pct(100));
+	lv_obj_set_height(tabs, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(tabs, 0, 0);
+	lv_obj_set_style_border_width(tabs, 0, 0);
+	lv_obj_set_style_pad_all(tabs, 0, 0);
+	lv_obj_set_style_pad_column(tabs, 8, 0);
+	lv_obj_set_scrollable(tabs, false);
+	lv_obj_set_event_bubble(tabs, true);
+	lv_obj_set_flex_flow(tabs, LV_FLEX_FLOW_ROW);
+	tab_devices = tab_button(tabs, "bt_tab_devices", tab_devices_cb);
+	tab_receiver = tab_button(tabs, "bt_tab_receiver", tab_receiver_cb);
+
+	devices_box = tab_box(container);
+	receiver_box = tab_box(container);
+	btreceiverpanel_build(receiver_box, cfg);
+
+	status_label = lv_label_create(devices_box);
 	lv_obj_set_width(status_label, lv_pct(100));
 	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(status_label, &font_ui_20, 0);
 	lv_obj_set_style_pad_hor(status_label, 4, 0);
 	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
 
-	paired_list = make_section(container, "bt_paired_devices", &paired_label);
-	found_list = make_section(container, "bt_other_devices", &found_label);
+	paired_list = make_section(devices_box, "bt_paired_devices", &paired_label);
+	found_list = make_section(devices_box, "bt_other_devices", &found_label);
 	lv_obj_set_style_pad_bottom(found_list, 12, 0);
 
-	// The gear takes slot 0, the same corner the Music page uses for its own.
-	// Receiver mode sits immediately to its left, and the scan button moves out
-	// one place: the three read right to left in order of how often they are
-	// wanted.
-	lv_obj_t *settings_btn = corner_button(btsettings_screen, cfg, 0, &icon_music_settings, NULL);
-	lv_obj_add_event_cb(settings_btn, switch_screen_cb, LV_EVENT_CLICKED, btaudio_screen);
+	// The gear takes slot 0, the same corner the Music page uses for its own,
+	// and the scan button sits to its left. The receiver is a tab now.
+	gear_btn = corner_button(btsettings_screen, cfg, 0, &icon_music_settings, NULL);
+	lv_obj_add_event_cb(gear_btn, switch_screen_cb, LV_EVENT_CLICKED, btaudio_screen);
 
-	receiver_btn = corner_button(btsettings_screen, cfg, 1, &icon_bluetooth_receiver, &receiver_icon);
-	lv_obj_add_event_cb(receiver_btn, receiver_clicked_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_add_state(receiver_btn, LV_STATE_DISABLED); // enabled by the poll once the radio answers
-	lv_obj_set_style_image_opa(receiver_icon, LV_OPA_20, 0);
-
-	scan_btn = corner_button(btsettings_screen, cfg, 2, &icon_bluetooth_search, &scan_icon);
+	scan_btn = corner_button(btsettings_screen, cfg, 1, &icon_bluetooth_search, &scan_icon);
 	lv_obj_add_event_cb(scan_btn, scan_clicked_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_add_state(scan_btn, LV_STATE_DISABLED); // enabled by the poll once the radio answers
 	lv_obj_set_style_image_opa(scan_icon, LV_OPA_20, 0);
@@ -839,6 +987,9 @@ void btsettings_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(btsettings_screen, switched_elsewhere_cb, LV_EVENT_REFRESH, NULL);
 	lv_obj_add_event_cb(btsettings_screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_attach_back_gesture(btsettings_screen);
+	switcher_set_back_guard(btsettings_screen, page_back_guard);
+	switcher_back_guard_asks(btsettings_screen); // the swipe home asks too
+	tabs_draw();
 
 	build_rename_layer(cfg);
 

@@ -87,6 +87,11 @@ jobs:
         working-directory: sonix-packer
         run: |
           cp ../sonix-player/sonix_player ../sonix-player/sonix_launch .
+          # Settings > System > About > Build number: version, UTC date and
+          # time, commit -- e.g. "1.4.4 2026-12-03 09:15 16333cb".
+          VER=$(grep -oE '"OS_version"[[:space:]]*:[[:space:]]*"[^"]*"' assets/R1/usr/resource/sonix/components/system-info.json | sed -E 's/.*"([^"]*)"$/\1/')
+          export SONIX_BUILD_STAMP="$VER $(date -u '+%Y-%m-%d %H:%M') ${GITHUB_SHA:0:7}"
+          echo "build stamp: $SONIX_BUILD_STAMP"
           bash ./sonix_firmware_packer.sh 2>&1 | tee packer.log
           test "${PIPESTATUS[0]}" -eq 0
           test -s r1.upt

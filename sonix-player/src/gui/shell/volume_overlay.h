@@ -12,8 +12,8 @@
 // keys are being held, and fades out again once they stop.
 void volume_overlay_init(gui_config_t *cfg);
 
-// Shows the bar at `percent` and restarts its dismiss timer. Does nothing
-// unless the player is on screen -- elsewhere the status bar covers it.
+// Shows the bar at `percent` and restarts its dismiss timer. R1 fork 1.4.4: on
+// every screen; the scale ends at the volume limit of the output in use.
 void volume_overlay_show(int percent);
 
 // Lets the bar appear outside the player while this stays on.

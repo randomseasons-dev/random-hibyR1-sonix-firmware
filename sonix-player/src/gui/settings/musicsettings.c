@@ -597,11 +597,11 @@ static void refresh_active_chevrons(void);
 
 static lv_obj_t *vlimit_screen;
 static lv_obj_t *vlimit_switch;
-#define VLIMIT_OUTPUT_COUNT 3
+#define VLIMIT_OUTPUT_COUNT 4
 static lv_obj_t *vlimit_cards[VLIMIT_OUTPUT_COUNT], *vlimit_values[VLIMIT_OUTPUT_COUNT],
 	*vlimit_sliders[VLIMIT_OUTPUT_COUNT];
 static const volume_output_t VLIMIT_OUTPUTS[VLIMIT_OUTPUT_COUNT] = {VOLUME_OUTPUT_PHONES, VOLUME_OUTPUT_BALANCED,
-																	 VOLUME_OUTPUT_USB};
+																	 VOLUME_OUTPUT_USB, VOLUME_OUTPUT_BLUETOOTH};
 
 #define VLIMIT_STEPS (100 - VOLUME_LIMIT_MIN + 1)
 
@@ -664,7 +664,8 @@ static void build_volume_limit_page(gui_config_t *cfg) {
 
 	static const char *const NAMES[VLIMIT_OUTPUT_COUNT] = {"musicsettings_volume_limit_phones",
 														   "musicsettings_volume_limit_balanced",
-														   "musicsettings_volume_limit_usb"};
+														   "musicsettings_volume_limit_usb",
+													   "musicsettings_volume_limit_bluetooth"};
 	for (int i = 0; i < VLIMIT_OUTPUT_COUNT; i++) {
 		vlimit_cards[i] = settingsrow_slider(container, NAMES[i], VLIMIT_STEPS, &vlimit_values[i], &vlimit_sliders[i],
 											 NULL);

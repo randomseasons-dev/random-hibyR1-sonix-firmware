@@ -68,8 +68,10 @@ bool gbinput_active(void);
 // the glass it presses no Game Boy button. The strip matches
 // SWITCHER_HOME_EDGE_PX in the GUI. Set before gbinput_start(); NULL turns it
 // off.
+// The strip stays 24 here (the Start/Select pills end 24 px above the edge);
+// the distance follows the GUI's 1.4.4 value.
 #define GBINPUT_HOME_EDGE_PX 24
-#define GBINPUT_HOME_TRIGGER_PX 60
+#define GBINPUT_HOME_TRIGGER_PX 32
 void gbinput_set_home_cb(void (*on_home)(void));
 
 #endif /* GBINPUT_H */

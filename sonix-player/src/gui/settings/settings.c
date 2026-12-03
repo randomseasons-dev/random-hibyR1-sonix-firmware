@@ -28,6 +28,7 @@
 #include "src/system/device/power.h"
 #include "src/system/device/screenshot.h"
 #include "src/system/device/system.h"
+#include "src/system/device/sysinfo.h"
 
 lv_obj_t *settings_screen;
 
@@ -538,6 +539,12 @@ static void build_screenshot_card(lv_obj_t *container) {
 
 void settings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "settings");
+	// R1 fork 1.4.4: the installed version beside the heading, "Settings 1.4.4".
+	const char *version = sysinfo_os_version();
+	lv_obj_t *heading = settingsrow_page_title(settings_screen);
+	if (heading && version && version[0]) {
+		lv_label_set_text_fmt(heading, "%s %s", tr("settings"), version);
+	}
 
 	build_screen_page(cfg);
 	build_other_page(cfg);

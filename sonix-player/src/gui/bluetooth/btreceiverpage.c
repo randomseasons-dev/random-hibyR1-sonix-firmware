@@ -3,12 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "src/gui/bluetooth/btsettings.h"
-#include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/gui.h"
-#include "src/gui/shell/pagetimer.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -17,19 +14,19 @@
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/lang.h"
 
-lv_obj_t *btreceiverpage_screen;
-
+// R1 fork 1.4.4: the receiver is the Receiver tab of the Bluetooth page.
 #define POLL_MS 500
-#define CODEC_BTN_SIZE 56
 
 static lv_obj_t *big_icon;
 static lv_obj_t *format_label;
 static lv_obj_t *device_label;
 static lv_obj_t *status_label;
 static lv_obj_t *title_label;
+static lv_obj_t *codec_label;
 static lv_timer_t *poll_timer;
 static unsigned last_serial = (unsigned)-1;
 static lv_color_t status_normal_color;
+static bool shown;
 
 // ---------------------------------------------------------------------------
 
@@ -48,6 +45,10 @@ static void format_rate(unsigned rate, char *out, size_t size) {
 static void refresh(void) {
 	btreceiver_state_t st;
 	btreceiver_get_state(&st);
+
+	// R1 fork 1.4.4: the codec in words on its own button.
+	lv_label_set_text_fmt(codec_label, tr("btreceiver_codec_button"),
+						  st.active && st.codec[0] ? st.codec : "\xE2\x80\x94");
 
 	lv_obj_set_style_text_color(status_label, status_normal_color, 0);
 
@@ -112,8 +113,6 @@ static void refresh(void) {
 	lv_label_set_text(status_label, st.streaming ? tr("btreceiver_playing") : tr("btreceiver_waiting"));
 }
 
-static bool leaving;
-
 // The device the mode was last started for from here. A start that ended in
 // an error is not tried again for the same device until it has gone away:
 // otherwise the page would restart a failing stream every half second.
@@ -123,7 +122,7 @@ static char started_for[24];
 // on arrival, and for a phone or a computer that connects while the page is
 // open, which is when a sender usually turns up.
 static void start_if_sender(void) {
-	if (leaving || btreceiver_is_active()) {
+	if (!shown || btreceiver_is_active()) {
 		return;
 	}
 	char mac[sizeof(started_for)];
@@ -142,7 +141,7 @@ static void start_if_sender(void) {
 
 static void poll_cb(lv_timer_t *timer) {
 	(void)timer;
-	if (lv_screen_active() != btreceiverpage_screen) {
+	if (!shown) {
 		return;
 	}
 	start_if_sender();
@@ -220,94 +219,49 @@ static void codec_btn_cb(lv_event_t *e) {
 
 // ---------------------------------------------------------------------------
 
-static void leave_async(void *user) {
-	(void)user;
-	back_btn_cb(NULL);
-	leaving = false;
-}
-
-// Deferred by one turn of the event loop, as on the DAC page: this runs from
-// inside the confirmation's own handler, and navigating out from under a dialog
-// that is still closing leaves the screen change undone.
-static void really_leave(void *user) {
-	(void)user;
-	btreceiver_stop();
-	last_serial = (unsigned)-1;
-	refresh();
-	leaving = true;
-	lv_async_call(leave_async, NULL);
-}
-
-// The back chevron and the swipe both come through here. True means "handled,
-// stay put": leaving stops the audio, and that is worth one question.
-static bool back_guard(void) {
-	if (leaving || !btreceiver_is_active()) {
-		return false;
+void btreceiverpanel_enter(void) {
+	if (shown) {
+		return;
 	}
-	confirm_show("btreceiver_leave_confirm", "btreceiver_leave_confirm_note", "leave", really_leave, NULL);
-	return true;
-}
-
-// ---------------------------------------------------------------------------
-
-static void loaded_cb(lv_event_t *e) {
-	(void)e;
-	// The A2DP sink exists only while this page is open (bluetooth.h): a phone
+	shown = true;
+	// The A2DP sink exists only while this tab is shown (bluetooth.h): a phone
 	// connects to it from here on.
 	bluetooth_set_receiver_profile(true);
-	// R1 fork 1.4.3: visible to a phone searching for it while this page is
-	// open, as on the Bluetooth page.
-	bluetooth_set_discoverable(true);
 	last_serial = (unsigned)-1;
-	// Arriving is the switch: there is nothing else this page does, so a toggle
-	// on it would only repeat what opening it already said.
+	// Showing the tab is the switch: there is nothing else it does, so a toggle
+	// on it would only repeat what choosing the tab already said.
 	started_for[0] = '\0';
 	start_if_sender();
 	refresh();
+	lv_timer_resume(poll_timer);
 }
 
-static void unloaded_cb(lv_event_t *e) {
-	(void)e;
-	// Every other way out -- the power menu, a notification, a screen change
-	// this page did not ask for -- ends the mode too. The guard above catches
-	// the deliberate ones; this catches the rest, so the device is never left
-	// holding a stream nobody can see.
+void btreceiverpanel_exit(void) {
+	// Every way out -- the Devices tab, the back chevron, the swipe home, the
+	// power menu, a screen change nobody asked for -- ends the mode, so the
+	// device is never left holding a stream nobody can see.
+	lv_timer_pause(poll_timer);
+	if (!shown) {
+		return;
+	}
+	shown = false;
 	btreceiver_stop();
 	bluetooth_set_receiver_profile(false);
-	// Back to the Bluetooth page keeps the player visible (that page asks for
-	// it itself); anywhere else hides it again.
-	if (lv_screen_active() != btsettings_screen) {
-		bluetooth_set_discoverable(false);
-	}
+	last_serial = (unsigned)-1;
 }
 
-void btreceiverpage_init(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(btreceiverpage_screen, cfg, "btreceiver_title");
+bool btreceiverpanel_busy(void) { return shown && btreceiver_is_active(); }
 
-	// The codec button, in the corner every other page puts its options in.
-	lv_obj_t *codec_btn = lv_btn_create(btreceiverpage_screen);
-	lv_obj_set_size(codec_btn, CODEC_BTN_SIZE, CODEC_BTN_SIZE);
-	lv_obj_set_style_bg_opa(codec_btn, LV_OPA_TRANSP, 0);
-	lv_obj_set_style_border_width(codec_btn, 0, 0);
-	lv_obj_set_style_shadow_width(codec_btn, 0, 0);
-	lv_obj_set_style_pad_all(codec_btn, 0, 0);
-	lv_obj_align(codec_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
-	lv_obj_add_event_cb(codec_btn, codec_btn_cb, LV_EVENT_CLICKED, NULL);
-
-	lv_obj_t *codec_glyph = lv_image_create(codec_btn);
-	lv_image_set_src(codec_glyph, &icon_change_codec);
-	lv_obj_add_style(codec_glyph, &theme_style_icon, 0);
-	lv_obj_center(codec_glyph);
-
-	// Straight into the flex flow with no alignment of its own: the container
-	// settingsrow_page() builds already centres its children, and an object
-	// positioned by alignment leaves the flow and is measured as taking no
-	// space.
-	big_icon = lv_image_create(container);
+void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
+	(void)cfg;
+	// Straight into the flex flow with no alignment of its own: the parent
+	// centres its children, and an object positioned by alignment leaves the
+	// flow and is measured as taking no space.
+	big_icon = lv_image_create(parent);
 	lv_image_set_src(big_icon, &icon_bluetooth_receiver_page);
-	lv_obj_set_style_margin_top(big_icon, 40, 0);
+	lv_obj_set_style_margin_top(big_icon, 24, 0);
 
-	format_label = lv_label_create(container);
+	format_label = lv_label_create(parent);
 	lv_obj_set_width(format_label, lv_pct(100));
 	lv_label_set_long_mode(format_label, LV_LABEL_LONG_WRAP);
 	lv_obj_add_style(format_label, &theme_style_text, 0);
@@ -316,7 +270,7 @@ void btreceiverpage_init(gui_config_t *cfg) {
 	lv_obj_set_style_margin_top(format_label, 20, 0);
 	lv_label_set_text(format_label, "");
 
-	device_label = lv_label_create(container);
+	device_label = lv_label_create(parent);
 	lv_obj_set_width(device_label, lv_pct(100));
 	lv_label_set_long_mode(device_label, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_align(device_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -327,8 +281,8 @@ void btreceiverpage_init(gui_config_t *cfg) {
 
 	// The track the sender names, under the device it comes from. Hidden when
 	// there is nothing to name, so a laptop's system audio does not leave an
-	// empty row on the page.
-	title_label = lv_label_create(container);
+	// empty row.
+	title_label = lv_label_create(parent);
 	lv_obj_set_width(title_label, lv_pct(100));
 	lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -338,7 +292,7 @@ void btreceiverpage_init(gui_config_t *cfg) {
 	lv_label_set_text(title_label, "");
 	lv_obj_set_hidden(title_label, true);
 
-	status_label = lv_label_create(container);
+	status_label = lv_label_create(parent);
 	lv_obj_set_width(status_label, lv_pct(100));
 	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
 	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -348,11 +302,24 @@ void btreceiverpage_init(gui_config_t *cfg) {
 	lv_label_set_text(status_label, "");
 	status_normal_color = lv_obj_get_style_text_color(status_label, LV_PART_MAIN);
 
-	lv_obj_add_event_cb(btreceiverpage_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	lv_obj_add_event_cb(btreceiverpage_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
-	switcher_set_back_guard(btreceiverpage_screen, back_guard);
-	switcher_back_guard_asks(btreceiverpage_screen); // R1 fork 1.4.2: the swipe home asks too
+	// R1 fork 1.4.4: the codec as a labelled button ("Codec: LDAC") instead of
+	// a corner glyph whose meaning was hard to guess. Tapping it lists the
+	// codecs both ends have in common.
+	lv_obj_t *codec_btn = lv_btn_create(parent);
+	lv_obj_set_width(codec_btn, lv_pct(100));
+	lv_obj_set_height(codec_btn, 64);
+	lv_obj_add_style(codec_btn, &theme_style_card, 0);
+	lv_obj_add_style(codec_btn, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_set_style_shadow_width(codec_btn, 0, 0);
+	lv_obj_set_style_margin_top(codec_btn, 28, 0);
+	lv_obj_add_event_cb(codec_btn, codec_btn_cb, LV_EVENT_CLICKED, NULL);
+
+	codec_label = lv_label_create(codec_btn);
+	lv_obj_add_style(codec_label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(codec_label, &font_ui_24, 0);
+	lv_label_set_text_fmt(codec_label, tr("btreceiver_codec_button"), "\xE2\x80\x94");
+	lv_obj_center(codec_label);
 
 	poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);
-	pagetimer_bind(poll_timer, btreceiverpage_screen, NULL);
+	lv_timer_pause(poll_timer);
 }

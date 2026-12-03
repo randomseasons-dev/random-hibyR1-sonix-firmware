@@ -622,7 +622,7 @@ void gui_init(gui_config_t *cfg) {
 	wifisettings_screen = lv_obj_create(NULL);
 	btsettings_screen = lv_obj_create(NULL);
 	btaudio_screen = lv_obj_create(NULL);
-	btreceiverpage_screen = lv_obj_create(NULL);
+	// R1 fork 1.4.4: the receiver is a tab of the Bluetooth page, not a screen.
 	airpodspage_screen = lv_obj_create(NULL);
 	wifitransfer_screen = lv_obj_create(NULL);
 	airplay_screen = lv_obj_create(NULL);
@@ -668,7 +668,6 @@ void gui_init(gui_config_t *cfg) {
 	sonixlink_page_init(cfg);	 // likewise
 	airpodspage_init(cfg);		 // before btaudio: its AirPods row points at this page
 	btaudio_init(cfg);			 // before btsettings: its gear points at this page
-	btreceiverpage_init(cfg);	 // likewise, for the button beside the gear
 	btsettings_init(cfg);
 	wireless_init(cfg);
 

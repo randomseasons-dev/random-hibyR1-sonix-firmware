@@ -724,6 +724,74 @@ void btreceiver_stop(void) {
 	fprintf(stderr, "btreceiver: receiver mode off\n");
 }
 
+// R1 fork 1.4.6: the hold btreceiver_yield() sets. Plain flags: a race between
+// a playback call and the panel's poll can at worst delay the end of a hold by
+// one poll, and taking the lock here would nest it inside hold_end()'s.
+static bool hold;
+static bool hold_idle_seen;	  // the sender's stream was seen not sending
+static bool hold_paused_seen; // its AVRCP status was seen not playing
+
+void btreceiver_yield(void) {
+	if (!bluetooth_receiver_profile_on()) {
+		// No sink, nothing to hold: just make sure no stream is left running.
+		if (btreceiver_is_active()) {
+			btreceiver_stop();
+		}
+		return;
+	}
+	if (!hold) {
+		hold = true;
+		hold_idle_seen = false;
+		hold_paused_seen = false;
+		fprintf(stderr, "btreceiver: local playback, receiver paused and kept connected\n");
+	}
+	btreceiver_stop(); // sends Pause when a stream was running
+	pthread_mutex_lock(&lock);
+	touch();
+	pthread_mutex_unlock(&lock);
+}
+
+static void hold_end(const char *why) {
+	hold = false;
+	fprintf(stderr, "btreceiver: hold ended (%s)\n", why);
+	pthread_mutex_lock(&lock);
+	touch();
+	pthread_mutex_unlock(&lock);
+}
+
+bool btreceiver_held(void) {
+	if (!hold) {
+		return false;
+	}
+	if (!bluetooth_receiver_profile_on() || !btreceiver_available()) {
+		hold_end("sender gone");
+		return false;
+	}
+	int sending = bluetooth_receiver_sending(NULL);
+	bool playing = bluetooth_receiver_playing();
+	if (sending == 1 && hold_idle_seen) {
+		hold_end("sender streams again");
+		return false;
+	}
+	if (playing && hold_paused_seen) {
+		hold_end("sender plays again");
+		return false;
+	}
+	if (sending != 1) {
+		hold_idle_seen = true;
+	}
+	if (!playing) {
+		hold_paused_seen = true;
+	}
+	return true;
+}
+
+void btreceiver_release_hold(void) {
+	if (hold) {
+		hold_end("receiver switch or Disconnect");
+	}
+}
+
 bool btreceiver_key(btreceiver_key_t key) {
 	if (!btreceiver_is_active()) {
 		return false;

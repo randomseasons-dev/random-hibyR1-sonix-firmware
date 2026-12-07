@@ -83,4 +83,21 @@ typedef enum {
 // Returns false when the mode is off, in which case the caller keeps the key.
 bool btreceiver_key(btreceiver_key_t key);
 
+// R1 fork 1.4.6: this player's own music takes the output without turning the
+// receiver off. The stream stops and the sender is told to pause (as
+// btreceiver_stop() does), but the A2DP sink stays up, so the computer or the
+// phone stays connected. Until the sender plays again, nothing restarts the
+// stream: btreceiver_held() says so.
+void btreceiver_yield(void);
+
+// True while a yield holds the stream back. Asking also checks whether the
+// hold is over: the sender has gone, or it has started again -- its A2DP
+// stream went from idle to sending, or its AVRCP status from paused to
+// playing, after the yield. Only changes seen after the yield count, so the
+// pause still on its way does not end the hold.
+bool btreceiver_held(void);
+
+// Ends a hold at once: the receiver's switch moved, or Disconnect.
+void btreceiver_release_hold(void);
+
 #endif /* BTRECEIVER_H */

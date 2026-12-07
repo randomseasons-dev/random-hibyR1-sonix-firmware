@@ -92,8 +92,10 @@ static void refresh(void) {
 		bool source = bluetooth_receiver_device(NULL, 0, name, sizeof(name));
 		lv_label_set_text(device_label, source ? name : "");
 		lv_label_set_text(format_label, "");
-		lv_label_set_text(status_label,
-						  source ? tr("btreceiver_connecting") : tr("btreceiver_no_source_note"));
+		// R1 fork 1.4.6: held back while this player plays its own music.
+		lv_label_set_text(status_label, source && btreceiver_held() ? tr("btreceiver_held_note")
+										: source					 ? tr("btreceiver_connecting")
+																	 : tr("btreceiver_no_source_note"));
 		return;
 	}
 
@@ -145,7 +147,8 @@ static char started_for[24];
 // open, which is when a sender usually turns up.
 static void start_if_sender(void) {
 	// R1 fork 1.4.5: while the receiver's switch is on, shown or not.
-	if (!bluetooth_receiver_profile_on() || btreceiver_is_active()) {
+	// R1 fork 1.4.6: and not while this player's own music holds the output.
+	if (!bluetooth_receiver_profile_on() || btreceiver_is_active() || btreceiver_held()) {
 		return;
 	}
 	char mac[sizeof(started_for)];
@@ -262,6 +265,7 @@ static void codec_btn_cb(lv_event_t *e) {
 // asked to stream. Off: the stream stops, the phone is told to pause, and the
 // sink goes away.
 static void receiver_on(void) {
+	btreceiver_release_hold();
 	bluetooth_set_receiver_profile(true);
 	started_for[0] = '\0';
 	start_if_sender();
@@ -270,6 +274,7 @@ static void receiver_on(void) {
 }
 
 static void receiver_off(void) {
+	btreceiver_release_hold();
 	btreceiver_stop();
 	bluetooth_set_receiver_profile(false);
 	started_for[0] = '\0';
@@ -316,6 +321,7 @@ static void disconnect_cb(lv_event_t *e) {
 	if (!bluetooth_receiver_device(mac, sizeof(mac), NULL, 0) || !mac[0]) {
 		return;
 	}
+	btreceiver_release_hold();
 	btreceiver_stop();
 	bluetooth_disconnect(mac);
 	started_for[0] = '\0';

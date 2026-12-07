@@ -540,15 +540,18 @@ static double podcast_resume(const char *filepath) {
 // every caller but the resume below wants.
 // R1 fork 1.4.5: the Bluetooth receiver runs in the background now, and one
 // output takes one writer. Playing something here means the user wants this
-// player's own music, so the receiver is switched off first -- the same as
-// turning off its switch -- rather than the track failing on a busy output.
+// player's own music, so the output is taken from the receiver first, rather
+// than the track failing on a busy output.
+//
+// R1 fork 1.4.6: taken, not switched off. Turning the sink off restarted
+// bluealsa and dropped the computer's link; now the sender is paused and stays
+// connected, the receiver stays on, and playing on the sender again takes the
+// output back (btreceiver_yield()).
 static void take_output_from_receiver(void) {
 	if (!bluetooth_receiver_profile_on() && !btreceiver_is_active()) {
 		return;
 	}
-	fprintf(stderr, "device_state: local playback asked for, Bluetooth receiver switched off\n");
-	btreceiver_stop();
-	bluetooth_set_receiver_profile(false);
+	btreceiver_yield();
 }
 
 static void load_and_play_at(const char *filepath, double position) {

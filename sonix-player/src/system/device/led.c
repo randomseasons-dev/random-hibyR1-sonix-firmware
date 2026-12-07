@@ -9,9 +9,10 @@
 #define RED_TRIGGER_NODE "/sys/class/leds/red/trigger"
 
 // The R1's blue LED (leds_pwm_add.ko, PC02, max_brightness 100). Its stock
-// player writes 50 for every lit state and 0 for off.
+// player writes 50 for every lit state and 0 for off. R1 fork 1.4.6: 30, a
+// dimmer light inside the same 0..100 range the stock player uses.
 #define BLUE_BRIGHTNESS_NODE "/sys/class/leds/blue/brightness"
-#define BLUE_ON "50"
+#define BLUE_ON "30"
 
 // R1 fork 1.4.5: the blue LED blinks while music is playing and stays steady
 // otherwise. The kernel's own "timer" trigger does the blinking when the
@@ -162,7 +163,23 @@ static void set_blue(int mode, const char *why) {
 				write_str(BLUE_TRIGGER_NODE, "timer");
 				write_str(BLUE_DELAY_ON_NODE, "500");
 				write_str(BLUE_DELAY_OFF_NODE, "500");
-			} else {
+				// R1 fork 1.4.6: the blink's lit level is the brightness, written
+				// again so it is 30 rather than the maximum. Some kernels stop a
+				// blink on a brightness write: the trigger is read back, and if
+				// the timer is no longer the selected one the poll blink takes
+				// over for good.
+				write_str(BLUE_BRIGHTNESS_NODE, BLUE_ON);
+				char list[256];
+				read_str(BLUE_TRIGGER_NODE, list, sizeof(list));
+				if (!strstr(list, "[timer]")) {
+					have_blue_timer = false;
+					write_str(BLUE_TRIGGER_NODE, "none");
+					write_str(BLUE_BRIGHTNESS_NODE, BLUE_ON);
+					fprintf(stderr, "led: blue timer blink did not hold (triggers: %s), poll blink from now on\n",
+							list[0] ? list : "(none readable)");
+				}
+			}
+			if (!have_blue_timer) {
 				sw_lit = true;
 				sw_since_ms = now_ms();
 			}

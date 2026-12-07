@@ -4,6 +4,8 @@
 #include "src/system/audio/audio.h"
 #include "src/system/audio/readahead.h"
 #include "src/system/audio/replaygain.h"
+#include "src/system/bluetooth/bluetooth.h"
+#include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/decode/growfile.h"
@@ -536,7 +538,21 @@ static double podcast_resume(const char *filepath) {
 //
 // `position` is where to start; below zero means the beginning, which is what
 // every caller but the resume below wants.
+// R1 fork 1.4.5: the Bluetooth receiver runs in the background now, and one
+// output takes one writer. Playing something here means the user wants this
+// player's own music, so the receiver is switched off first -- the same as
+// turning off its switch -- rather than the track failing on a busy output.
+static void take_output_from_receiver(void) {
+	if (!bluetooth_receiver_profile_on() && !btreceiver_is_active()) {
+		return;
+	}
+	fprintf(stderr, "device_state: local playback asked for, Bluetooth receiver switched off\n");
+	btreceiver_stop();
+	bluetooth_set_receiver_profile(false);
+}
+
 static void load_and_play_at(const char *filepath, double position) {
+	take_output_from_receiver();
 	// A position picked on the outgoing track means nothing on this one, and
 	// the track can change under a held button -- the queue advances on its
 	// own when the outgoing one ends.
@@ -825,6 +841,7 @@ void device_state_play_file_at(const char *filepath, double position) {
 	replaygain_load(&current_metadata);
 	apply_track_speed();
 
+	take_output_from_receiver();
 	audio_play_at(current_metadata_file, position);
 	note_started(false);
 
@@ -1901,6 +1918,7 @@ audio_status_t device_state_toggle_play_pause(void) {
 			audio_seek(back > 0 ? back : 0);
 		}
 		playhistory_resumed();
+		take_output_from_receiver();
 		audio_resume();
 		return AUDIO_STATUS_PLAYING;
 	case AUDIO_STATUS_STOPPED:

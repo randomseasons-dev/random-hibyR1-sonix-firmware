@@ -26,6 +26,7 @@
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/device/led.h"
 #include "src/system/streaming/podcastcache.h"
+#include "src/system/streaming/radio.h"
 #include "src/system/device/power.h"
 #include "src/system/remote/sonixlink.h"
 #include "src/system/device/usb.h"
@@ -61,7 +62,7 @@
 
 // A radio that is on but connected to nothing is drawn at this opacity; full
 // opacity means something is on the other end.
-#define RADIO_IDLE_OPA LV_OPA_40
+#define RADIO_IDLE_OPA LV_OPA_30 // R1 fork 1.4.5: 30% (was 40%)
 
 // The radios get their own timer rather than riding the battery poll: five
 // seconds is far too long to notice a network dropping, and reading two
@@ -456,8 +457,23 @@ void topbar_refresh_radios(void) {
 			lv_obj_set_hidden(bt_icon, true);
 		} else {
 			lv_obj_set_hidden(bt_icon, false);
-			lv_obj_set_style_image_opa(bt_icon,
-									   bluetooth_get_state() == BT_STATE_CONNECTED ? LV_OPA_COVER : RADIO_IDLE_OPA, 0);
+			// R1 fork 1.4.5: the glyph says the role. Receiver on: arrow into
+			// the rune, faded until a phone is connected to send. Headphones
+			// connected: arrow away from it. On with nothing connected: the
+			// plain rune, faded.
+			const lv_image_dsc_t *glyph = &icon_bluetooth_status;
+			bool full = false;
+			if (bluetooth_receiver_profile_on()) {
+				glyph = &icon_bluetooth_status_receive;
+				full = btreceiver_available();
+			} else if (bluetooth_get_state() == BT_STATE_CONNECTED) {
+				glyph = &icon_bluetooth_status_send;
+				full = true;
+			}
+			if (lv_image_get_src(bt_icon) != glyph) {
+				lv_image_set_src(bt_icon, glyph);
+			}
+			lv_obj_set_style_image_opa(bt_icon, full ? LV_OPA_COVER : RADIO_IDLE_OPA, 0);
 
 			// A local colour while a codec is known, and the shared icon style
 			// back when it is not: a radio that is merely on has no codec to
@@ -594,6 +610,8 @@ static void refresh_play_icon(const device_state_t *state) {
 static void jack_timer_cb(lv_timer_t *timer) {
 	(void)timer;
 
+	led_tick(); // R1 fork 1.4.5: the software LED blink, when it is needed
+
 	refresh_headphone_icon();
 
 	// The charger, on the same beat and for the same reason as the jacks: it is
@@ -707,6 +725,15 @@ static void timer_update_cb(lv_timer_t *timer) {
 	// player is doing rather than something it is playing: the blue stays on
 	// for as long as the mode is, screen off included.
 	led_set_bt_receiver(btreceiver_is_active());
+
+	// R1 fork 1.4.5: the LED blinks while music plays, whatever it comes from.
+	bool elsewhere = radio_is_playing() || btreceiver_is_streaming();
+	if (!elsewhere && airplay_running()) {
+		airplay_state_t ap;
+		airplay_get_state(&ap);
+		elsewhere = ap.playing;
+	}
+	led_set_music_elsewhere(elsewhere);
 
 	// And DAC mode, which plays nothing through audio.c and so reads as a
 	// stopped player above. Only while the cable is really there: the mode is

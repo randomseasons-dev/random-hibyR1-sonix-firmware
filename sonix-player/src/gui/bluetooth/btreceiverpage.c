@@ -23,6 +23,9 @@ static lv_obj_t *device_label;
 static lv_obj_t *status_label;
 static lv_obj_t *title_label;
 static lv_obj_t *codec_label;
+// R1 fork 1.4.5: the receiver's own switch, and Disconnect for the phone.
+static lv_obj_t *rx_switch;
+static lv_obj_t *disconnect_btn;
 static lv_timer_t *poll_timer;
 static unsigned last_serial = (unsigned)-1;
 static lv_color_t status_normal_color;
@@ -45,6 +48,25 @@ static void format_rate(unsigned rate, char *out, size_t size) {
 static void refresh(void) {
 	btreceiver_state_t st;
 	btreceiver_get_state(&st);
+
+	// R1 fork 1.4.5: the switch shows whether the receiver is on, and
+	// Disconnect shows while a phone is connected to it.
+	bool on = bluetooth_receiver_profile_on();
+	if (on) {
+		lv_obj_add_state(rx_switch, LV_STATE_CHECKED);
+	} else {
+		lv_obj_remove_state(rx_switch, LV_STATE_CHECKED);
+	}
+	lv_obj_set_hidden(disconnect_btn, !(on && bluetooth_receiver_device(NULL, 0, NULL, 0)));
+	if (!on) {
+		lv_label_set_text_fmt(codec_label, tr("btreceiver_codec_button"), "\xE2\x80\x94");
+		lv_obj_set_style_text_color(status_label, status_normal_color, 0);
+		lv_obj_set_hidden(title_label, true);
+		lv_label_set_text(device_label, "");
+		lv_label_set_text(format_label, "");
+		lv_label_set_text(status_label, tr("btreceiver_off_note"));
+		return;
+	}
 
 	// R1 fork 1.4.4: the codec in words on its own button.
 	lv_label_set_text_fmt(codec_label, tr("btreceiver_codec_button"),
@@ -122,7 +144,8 @@ static char started_for[24];
 // on arrival, and for a phone or a computer that connects while the page is
 // open, which is when a sender usually turns up.
 static void start_if_sender(void) {
-	if (!shown || btreceiver_is_active()) {
+	// R1 fork 1.4.5: while the receiver's switch is on, shown or not.
+	if (!bluetooth_receiver_profile_on() || btreceiver_is_active()) {
 		return;
 	}
 	char mac[sizeof(started_for)];
@@ -139,12 +162,27 @@ static void start_if_sender(void) {
 	btreceiver_start();
 }
 
+static void receiver_off(void);
+
 static void poll_cb(lv_timer_t *timer) {
 	(void)timer;
-	if (!shown) {
+	// R1 fork 1.4.5: this poll also runs with the tab hidden while the
+	// receiver is on, so a phone that connects later still starts streaming.
+	bool on = bluetooth_receiver_profile_on();
+	if (on && !bluetooth_get_enabled()) {
+		// The Bluetooth switch went off (the control centre, the power menu):
+		// the receiver goes with it, and does not come back on its own.
+		receiver_off();
+		on = false;
+	}
+	if (!on && !shown) {
+		lv_timer_pause(poll_timer);
 		return;
 	}
 	start_if_sender();
+	if (!shown) {
+		return;
+	}
 	// The codec can be renegotiated mid-stream and the Bluetooth serial moves
 	// when it is, so both serials count. The stream falling silent counts too
 	// and has no serial of its own: nothing runs when frames stop arriving, so
@@ -155,7 +193,7 @@ static void poll_cb(lv_timer_t *timer) {
 	// rather than by anything here, and it is carried in the receiver's stream
 	// serial: without it a track change on the phone would not redraw the page.
 	unsigned now = btreceiver_serial() + bluetooth_devices_serial() + bluetooth_receiver_stream_serial() +
-				   (st.streaming ? 1u : 0u);
+				   (st.streaming ? 1u : 0u) + (on ? 2u : 0u);
 	if (now == last_serial) {
 		return;
 	}
@@ -219,41 +257,98 @@ static void codec_btn_cb(lv_event_t *e) {
 
 // ---------------------------------------------------------------------------
 
+// R1 fork 1.4.5: the receiver is on while its switch is, whatever page is in
+// front. On: the A2DP sink comes up (bluetooth.h) and a connected phone is
+// asked to stream. Off: the stream stops, the phone is told to pause, and the
+// sink goes away.
+static void receiver_on(void) {
+	bluetooth_set_receiver_profile(true);
+	started_for[0] = '\0';
+	start_if_sender();
+	last_serial = (unsigned)-1;
+	lv_timer_resume(poll_timer);
+}
+
+static void receiver_off(void) {
+	btreceiver_stop();
+	bluetooth_set_receiver_profile(false);
+	started_for[0] = '\0';
+	last_serial = (unsigned)-1;
+}
+
+static void switch_cb(lv_event_t *e) {
+	(void)e;
+	bool want = lv_obj_has_state(rx_switch, LV_STATE_CHECKED);
+	if (want == bluetooth_receiver_profile_on()) {
+		return;
+	}
+	if (want) {
+		// Not with the radio off, and not with headphones on the other end:
+		// then this device is the source, the opposite arrangement, and there
+		// is nothing for a phone to stream into.
+		if (!bluetooth_available() || !bluetooth_get_enabled() || bluetooth_busy()) {
+			lv_obj_remove_state(rx_switch, LV_STATE_CHECKED);
+			gui_notify_popup("bt_tab_receiver_radio_off");
+			return;
+		}
+		if (bluetooth_audio_active()) {
+			lv_obj_remove_state(rx_switch, LV_STATE_CHECKED);
+			gui_notify_popup("bt_disconnect_headphones_first");
+			return;
+		}
+		if (bluetooth_scan_running()) {
+			bluetooth_scan_stop();
+		}
+		receiver_on();
+	} else {
+		receiver_off();
+	}
+	refresh();
+}
+
+// Drops the phone and leaves the receiver on, ready for it or another one.
+static void disconnect_cb(lv_event_t *e) {
+	(void)e;
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	char mac[24];
+	if (!bluetooth_receiver_device(mac, sizeof(mac), NULL, 0) || !mac[0]) {
+		return;
+	}
+	btreceiver_stop();
+	bluetooth_disconnect(mac);
+	started_for[0] = '\0';
+	last_serial = (unsigned)-1;
+}
+
 void btreceiverpanel_enter(void) {
 	if (shown) {
 		return;
 	}
 	shown = true;
-	// The A2DP sink exists only while this tab is shown (bluetooth.h): a phone
-	// connects to it from here on.
-	bluetooth_set_receiver_profile(true);
 	last_serial = (unsigned)-1;
-	// Showing the tab is the switch: there is nothing else it does, so a toggle
-	// on it would only repeat what choosing the tab already said.
-	started_for[0] = '\0';
-	start_if_sender();
 	refresh();
 	lv_timer_resume(poll_timer);
 }
 
 void btreceiverpanel_exit(void) {
-	// Every way out -- the Devices tab, the back chevron, the swipe home, the
-	// power menu, a screen change nobody asked for -- ends the mode, so the
-	// device is never left holding a stream nobody can see.
-	lv_timer_pause(poll_timer);
-	if (!shown) {
-		return;
-	}
+	// R1 fork 1.4.5: hiding the tab stops nothing. The poll goes on while the
+	// receiver is on, so a phone that connects later still starts streaming.
 	shown = false;
-	btreceiver_stop();
-	bluetooth_set_receiver_profile(false);
 	last_serial = (unsigned)-1;
+	if (!bluetooth_receiver_profile_on()) {
+		lv_timer_pause(poll_timer);
+	}
 }
 
-bool btreceiverpanel_busy(void) { return shown && btreceiver_is_active(); }
+bool btreceiverpanel_on(void) { return bluetooth_receiver_profile_on(); }
 
 void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	(void)cfg;
+	// R1 fork 1.4.5: the receiver's own On/Off switch, at the top.
+	settingsrow_toggle(parent, "btreceiver_switch", &rx_switch, switch_cb);
+
 	// Straight into the flex flow with no alignment of its own: the parent
 	// centres its children, and an object positioned by alignment leaves the
 	// flow and is measured as taking no space.
@@ -319,6 +414,22 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_obj_set_style_text_font(codec_label, &font_ui_24, 0);
 	lv_label_set_text_fmt(codec_label, tr("btreceiver_codec_button"), "\xE2\x80\x94");
 	lv_obj_center(codec_label);
+
+	// R1 fork 1.4.5: Disconnect, shown while a phone is connected.
+	disconnect_btn = lv_btn_create(parent);
+	lv_obj_set_width(disconnect_btn, lv_pct(100));
+	lv_obj_set_height(disconnect_btn, 64);
+	lv_obj_add_style(disconnect_btn, &theme_style_card, 0);
+	lv_obj_add_style(disconnect_btn, &theme_style_card_pressed, LV_STATE_PRESSED);
+	lv_obj_set_style_shadow_width(disconnect_btn, 0, 0);
+	lv_obj_set_style_margin_top(disconnect_btn, 10, 0);
+	lv_obj_add_event_cb(disconnect_btn, disconnect_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *disconnect_label = lv_label_create(disconnect_btn);
+	lv_obj_add_style(disconnect_label, &theme_style_text, 0);
+	lv_obj_set_style_text_font(disconnect_label, &font_ui_24, 0);
+	lv_label_set_text(disconnect_label, tr("btreceiver_disconnect"));
+	lv_obj_center(disconnect_label);
+	lv_obj_set_hidden(disconnect_btn, true);
 
 	poll_timer = lv_timer_create(poll_cb, POLL_MS, NULL);
 	lv_timer_pause(poll_timer);

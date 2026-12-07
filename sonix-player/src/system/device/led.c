@@ -13,6 +13,17 @@
 #define BLUE_BRIGHTNESS_NODE "/sys/class/leds/blue/brightness"
 #define BLUE_ON "50"
 
+// R1 fork 1.4.5: the blue LED blinks while music is playing and stays steady
+// otherwise. The kernel's own "timer" trigger does the blinking when the
+// kernel offers it (the standard LED class: delay_on / delay_off appear once
+// the trigger is set, and nothing in this process runs per blink). Without it
+// the LED is toggled from led_tick(), which rides the status bar's existing
+// 250 ms poll, so no timer or wake-up of its own is added.
+#define BLUE_TRIGGER_NODE "/sys/class/leds/blue/trigger"
+#define BLUE_DELAY_ON_NODE "/sys/class/leds/blue/delay_on"
+#define BLUE_DELAY_OFF_NODE "/sys/class/leds/blue/delay_off"
+#define BLINK_HALF_MS 500
+
 // Pattern numbers, as registered by leds_sgm31324_add.sh and used by the
 // stock binary (FUN_0047ce00's logical->pattern table). See led.h for the
 // full story.
@@ -67,6 +78,7 @@ static bool s_wifi_transfer; // a Wi-Fi transfer is active
 static bool s_bt_receiver;	 // Bluetooth receiver mode is on
 static bool s_dac_active;	 // DAC mode is on: the gadget is up
 static bool s_dac_streaming; // ...and the computer is actually sending audio
+static bool s_music_elsewhere; // R1 fork 1.4.5: radio, Bluetooth receiver or AirPlay sound arriving
 static int s_dac_rate;
 
 static bool s_led_enabled = true; // the LED master switch
@@ -86,10 +98,106 @@ static void write_str(const char *path, const char *value) {
 	fclose(f);
 }
 
+// R1 fork 1.4.5: the blue LED's three states, and how blinking is done.
+#define BLUE_OFF 0
+#define BLUE_STEADY 1
+#define BLUE_BLINK 2
+static int blue_mode = -1;
+static bool have_blue_timer; // the kernel lists the "timer" trigger for blue
+static bool sw_lit;			 // software blink: the half it is in
+static long long sw_since_ms;
+
+static long long now_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+// Whether `word` appears as a whole entry in a trigger list such as
+// "none [breathing] timer heartbeat" (the selected one is in brackets).
+static bool trigger_listed(const char *list, const char *word) {
+	size_t n = strlen(word);
+	for (const char *p = list; (p = strstr(p, word)) != NULL; p += n) {
+		bool start = p == list || p[-1] == ' ' || p[-1] == '[';
+		char end = p[n];
+		if (start && (end == '\0' || end == ' ' || end == ']' || end == '\n')) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Reads a sysfs text file into `out` (for the log). Empty on failure.
+static void read_str(const char *path, char *out, size_t size) {
+	out[0] = '\0';
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		return;
+	}
+	if (!fgets(out, (int)size, f)) {
+		out[0] = '\0';
+	}
+	fclose(f);
+	size_t len = strlen(out);
+	while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r')) {
+		out[--len] = '\0';
+	}
+}
+
+static void set_blue(int mode, const char *why) {
+	if (mode == blue_mode) {
+		return;
+	}
+	// Leaving the kernel's blink first: taking the trigger away is what stops
+	// it, and the brightness written next is then the one that stays.
+	if (blue_mode == BLUE_BLINK && have_blue_timer) {
+		write_str(BLUE_TRIGGER_NODE, "none");
+	}
+	if (mode == BLUE_OFF) {
+		write_str(BLUE_BRIGHTNESS_NODE, "0");
+	} else {
+		write_str(BLUE_BRIGHTNESS_NODE, BLUE_ON);
+		if (mode == BLUE_BLINK) {
+			if (have_blue_timer) {
+				write_str(BLUE_TRIGGER_NODE, "timer");
+				write_str(BLUE_DELAY_ON_NODE, "500");
+				write_str(BLUE_DELAY_OFF_NODE, "500");
+			} else {
+				sw_lit = true;
+				sw_since_ms = now_ms();
+			}
+		}
+	}
+	blue_mode = mode;
+	// Only on a change, so a few lines an hour at most.
+	fprintf(stderr, "led: blue %s (%s)\n",
+			mode == BLUE_OFF ? "off" : mode == BLUE_STEADY ? "steady" : have_blue_timer ? "blink, kernel" : "blink, poll",
+			why);
+}
+
+void led_tick(void) {
+	if (blue_mode != BLUE_BLINK || have_blue_timer) {
+		return;
+	}
+	long long now = now_ms();
+	if (now - sw_since_ms < BLINK_HALF_MS) {
+		return;
+	}
+	sw_since_ms = now;
+	sw_lit = !sw_lit;
+	write_str(BLUE_BRIGHTNESS_NODE, sw_lit ? BLUE_ON : "0");
+}
+
 // On the R1 the pattern only decides whether the blue LED is lit: off and the
 // charging red leave it dark, every colour of the RGB LED becomes blue. The
-// red is the trigger in apply().
-static void set_pattern(int pattern) {
+// red is the trigger in apply(). R1 fork 1.4.5: lit and `blink` blinks it.
+static void set_pattern(int pattern, bool blink, const char *why) {
+	if (have_blue_node) {
+		bool blue = pattern != PATTERN_OFF && pattern != PATTERN_CHARGING_RED;
+		set_blue(!blue ? BLUE_OFF : blink ? BLUE_BLINK : BLUE_STEADY, why);
+		current_pattern = pattern;
+		return;
+	}
 	if (pattern == current_pattern) {
 		return;
 	}
@@ -97,9 +205,6 @@ static void set_pattern(int pattern) {
 		char buf[16];
 		snprintf(buf, sizeof(buf), "%d", pattern);
 		write_str(PATTERN_NODE, buf);
-	} else if (have_blue_node) {
-		bool blue = pattern != PATTERN_OFF && pattern != PATTERN_CHARGING_RED;
-		write_str(BLUE_BRIGHTNESS_NODE, blue ? BLUE_ON : "0");
 	} else {
 		return;
 	}
@@ -145,12 +250,16 @@ static void apply(void) {
 		write_str(RED_TRIGGER_NODE, charging_now ? "breathing" : "none");
 	}
 
+	// R1 fork 1.4.5: music playing from any source, for the blink and for the
+	// standby darkening below (which must not darken music that is playing).
+	bool music = (s_playing && s_rate > 0) || (s_dac_streaming && s_dac_rate > 0) || s_music_elsewhere;
+
 	int pattern;
 	if (!s_led_enabled) {
 		// The master switch is off: the LED stays dark, except that a charge
 		// in progress still shows -- a device that looks dead while it is
 		// charging is worse than a lit LED.
-		set_pattern(charging_now ? PATTERN_CHARGING_RED : PATTERN_OFF);
+		set_pattern(charging_now ? PATTERN_CHARGING_RED : PATTERN_OFF, false, "LED switched off");
 		return;
 	}
 	if (s_playing && s_rate > 0) {
@@ -190,7 +299,7 @@ static void apply(void) {
 		// only sign the player is a sound card, so the standby option does not
 		// reach it.
 		pattern = PATTERN_IDLE_AQUA;
-	} else if (s_idle_off_enabled && !s_on_charger && s_standby &&
+	} else if (s_idle_off_enabled && !music && !s_on_charger && s_standby &&
 			   time(NULL) - idle_window_start() >= IDLE_OFF_SECONDS) {
 		// LED off in standby: the screen has been off this long with nothing
 		// playing and nothing else going on. The window runs from whichever
@@ -211,7 +320,13 @@ static void apply(void) {
 	} else {
 		pattern = PATTERN_IDLE_AQUA;
 	}
-	set_pattern(pattern);
+	const char *why = pattern == PATTERN_OFF			? "standby, nothing playing"
+					  : pattern == PATTERN_CHARGING_RED ? "charging"
+					  : music						   ? "music playing"
+					  : s_on_charger				   ? "idle, on the cable"
+					  : s_bt_receiver				   ? "idle, receiver on"
+											   : "idle";
+	set_pattern(pattern, music, why);
 }
 
 void led_init(void) {
@@ -226,6 +341,25 @@ void led_init(void) {
 	fprintf(stderr, "led: pattern node %s, red trigger %s, blue %s\n", have_pattern_node ? "ok" : "missing",
 			have_red_node ? "ok" : "missing", have_blue_node ? "ok" : "missing");
 
+	// R1 fork 1.4.5: what the kernel offers each LED, read only, for the log;
+	// "timer" on the blue one means it can blink by itself.
+	if (have_blue_node) {
+		char list[512];
+		read_str(BLUE_TRIGGER_NODE, list, sizeof(list));
+		have_blue_timer = trigger_listed(list, "timer");
+		fprintf(stderr, "led: blue triggers: %s\n", list[0] ? list : "(none readable)");
+		// A blink left running by an earlier run of the player is stopped here,
+		// so the state below starts from a known one.
+		if (have_blue_timer && strstr(list, "[timer]")) {
+			write_str(BLUE_TRIGGER_NODE, "none");
+		}
+	}
+	if (have_red_node) {
+		char list[512];
+		read_str(RED_TRIGGER_NODE, list, sizeof(list));
+		fprintf(stderr, "led: red triggers: %s\n", list[0] ? list : "(none readable)");
+	}
+
 	s_last_playing = time(NULL); // the power-on colour holds for the first idle window
 
 	// Exactly the stock startup sequence: red trigger released, pattern 1 (blue
@@ -234,7 +368,7 @@ void led_init(void) {
 		write_str(RED_TRIGGER_NODE, "none");
 		red_trigger_state = 0;
 	}
-	set_pattern(PATTERN_IDLE_AQUA);
+	set_pattern(PATTERN_IDLE_AQUA, false, "start");
 }
 
 void led_set_charging(bool charging) {
@@ -280,6 +414,17 @@ void led_set_wifi_transfer(bool active) {
 		return;
 	}
 	s_wifi_transfer = active;
+	apply();
+}
+
+void led_set_music_elsewhere(bool playing) {
+	if (playing) {
+		s_last_playing = time(NULL);
+	}
+	if (playing == s_music_elsewhere) {
+		return;
+	}
+	s_music_elsewhere = playing;
 	apply();
 }
 

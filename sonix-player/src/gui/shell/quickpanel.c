@@ -795,7 +795,10 @@ bool quickpanel_blocked(void) {
 	// thttpd takes a moment and the answer about the process is cached on top of
 	// that, so asking the process left the control centre refusing to open for
 	// seconds after the page said the transfer was off.
-	return usbdac_is_active() || wifitransfer_get_enabled() || btreceiver_is_active();
+	// R1 fork 1.4.5: not the Bluetooth receiver any more. It runs in the
+	// background now, so the control centre stays reachable, and its play,
+	// next and previous go to the phone the way the side keys do.
+	return usbdac_is_active() || wifitransfer_get_enabled();
 }
 
 void quickpanel_open(void) {
@@ -972,6 +975,9 @@ static void brightness_released_cb(lv_event_t *e) {
 
 static void play_cb(lv_event_t *e) {
 	(void)e;
+	if (btreceiver_key(BTRECEIVER_PLAY_PAUSE)) {
+		return; // R1 fork 1.4.5: receiving, the music is on the phone
+	}
 	player_key_play_pause();
 	refresh_now_playing_card();
 }
@@ -981,12 +987,18 @@ static void play_cb(lv_event_t *e) {
 // changing episode, which stays with the physical side keys.
 static void next_cb(lv_event_t *e) {
 	(void)e;
+	if (btreceiver_key(BTRECEIVER_NEXT)) {
+		return;
+	}
 	player_screen_next();
 	refresh_now_playing_card();
 }
 
 static void prev_cb(lv_event_t *e) {
 	(void)e;
+	if (btreceiver_key(BTRECEIVER_PREV)) {
+		return;
+	}
 	player_screen_prev();
 	refresh_now_playing_card();
 }

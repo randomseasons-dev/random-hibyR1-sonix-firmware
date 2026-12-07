@@ -7,23 +7,28 @@
 
 // Bluetooth receiver mode: a phone or a computer playing through this player.
 //
-// R1 fork 1.4.4: no longer a page of its own but the Receiver tab of the
-// Bluetooth page (btsettings.c), which owns the leaving rules. While it is
-// receiving, the music is not this player's: the transport keys are sent over
-// AVRCP to the machine the music is on, and switching back to the Devices tab
-// or leaving the page asks first -- walking out silences the room.
+// R1 fork 1.4.4: the Receiver tab of the Bluetooth page (btsettings.c). While
+// it is receiving, the music is not this player's: the transport keys are sent
+// over AVRCP to the machine the music is on.
+//
+// R1 fork 1.4.5: the receiver has its own On/Off switch at the top of the tab
+// and keeps running in the background until that switch, the Bluetooth switch,
+// or local playback turns it off; leaving asks nothing. The status bar's
+// arrow-in icon shows it is on. Disconnect drops the phone and leaves the
+// receiver on.
 
-// Builds the receiver's labels and its codec button inside `parent`.
+// Builds the switch, the receiver's labels, the codec button and Disconnect
+// inside `parent`.
 void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg);
 
-// The tab became visible: the A2DP sink goes on and a connected phone is asked
-// to stream. The panel polls only while it is shown.
+// The tab became visible: the panel redraws and polls.
 void btreceiverpanel_enter(void);
 
-// The tab was hidden or the page left: the stream stops and the sink goes off.
+// The tab was hidden or the page left. Stops nothing: while the receiver is
+// on the panel keeps polling, so a phone connecting later still streams.
 void btreceiverpanel_exit(void);
 
-// True while the mode is running, which is when leaving has to ask.
-bool btreceiverpanel_busy(void);
+// True while the receiver's switch is on.
+bool btreceiverpanel_on(void);
 
 #endif /* BTRECEIVERPAGE_H */

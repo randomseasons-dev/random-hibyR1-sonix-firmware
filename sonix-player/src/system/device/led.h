@@ -85,6 +85,16 @@ void led_set_wifi_transfer(bool active);
 // computer still sending music into the jack.
 void led_set_bt_receiver(bool active);
 
+// R1 fork 1.4.5: music arriving from somewhere other than audio.c's own
+// playback -- the radio, the Bluetooth receiver streaming, AirPlay -- so the
+// LED blinks for it too. On the R1 the blue LED blinks while any music plays
+// and is steady otherwise.
+void led_set_music_elsewhere(bool playing);
+
+// The software blink, when the kernel has no "timer" trigger for the LED:
+// called from the status bar's existing 250 ms poll. Does nothing otherwise.
+void led_tick(void);
+
 // DAC mode. Nothing plays through audio.c there, so led_update_playback() sees
 // a stopped player and the LED went out twenty seconds after the screen did,
 // with the computer still sending music. While the host streams, the rate gets

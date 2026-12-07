@@ -46,7 +46,6 @@ static lv_obj_t *tab_receiver;
 static lv_obj_t *devices_box;
 static lv_obj_t *receiver_box;
 static bool receiver_tab;
-static bool leaving_page;
 static lv_obj_t *gear_btn;
 static void show_devices(void);
 
@@ -638,23 +637,13 @@ static void tabs_draw(void) {
 	}
 }
 
-// Back to the Devices tab: the receiver stops and its sink goes off.
+// Back to the Devices tab. R1 fork 1.4.5: only the view changes; the receiver
+// has its own switch and keeps running in the background (the status bar's
+// arrow-in icon says so).
 static void show_devices(void) {
 	btreceiverpanel_exit();
 	receiver_tab = false;
 	tabs_draw();
-}
-
-static void show_devices_async(void *user) {
-	(void)user;
-	show_devices();
-}
-
-// From the confirmation's own handler, so deferred by one turn of the loop
-// like every other change made from inside a dialog that is still closing.
-static void really_show_devices(void *user) {
-	(void)user;
-	lv_async_call(show_devices_async, NULL);
 }
 
 static void tab_devices_cb(lv_event_t *e) {
@@ -662,61 +651,19 @@ static void tab_devices_cb(lv_event_t *e) {
 	if (!receiver_tab || switcher_back_drag_active()) {
 		return;
 	}
-	// Receiving: switching away stops the audio, and that is worth a question.
-	if (btreceiverpanel_busy()) {
-		confirm_show("btreceiver_leave_confirm", "btreceiver_leave_confirm_note", "leave", really_show_devices,
-					 NULL);
-		return;
-	}
 	show_devices();
 }
 
-// The receiver tab is not somewhere to arrive with the radio off, and with
-// headphones on the other end this device is the source -- the opposite
-// arrangement, with nothing for a phone to stream into -- so the tab is not
-// opened in either case.
+// R1 fork 1.4.5: the tab always opens; its switch is what starts the
+// receiver, and the switch is where the radio and headphone checks are.
 static void tab_receiver_cb(lv_event_t *e) {
 	(void)e;
 	if (receiver_tab || switcher_back_drag_active()) {
 		return;
 	}
-	if (!radio_ready()) {
-		gui_notify_popup("bt_tab_receiver_radio_off");
-		return;
-	}
-	if (bluetooth_audio_active()) {
-		gui_notify_popup("bt_disconnect_headphones_first");
-		return;
-	}
-	if (bluetooth_scan_running()) {
-		bluetooth_scan_stop();
-	}
 	receiver_tab = true;
 	tabs_draw();
 	btreceiverpanel_enter();
-}
-
-// Leaving the page while receiving asks first: the back chevron and the swipe
-// both come through here. True means "handled, stay put".
-static void leave_page_async(void *user) {
-	(void)user;
-	back_btn_cb(NULL);
-	leaving_page = false;
-}
-
-static void really_leave_page(void *user) {
-	(void)user;
-	btreceiverpanel_exit();
-	leaving_page = true;
-	lv_async_call(leave_page_async, NULL);
-}
-
-static bool page_back_guard(void) {
-	if (leaving_page || !btreceiverpanel_busy()) {
-		return false;
-	}
-	confirm_show("btreceiver_leave_confirm", "btreceiver_leave_confirm_note", "leave", really_leave_page, NULL);
-	return true;
 }
 
 static lv_obj_t *tab_button(lv_obj_t *row, const char *text, lv_event_cb_t cb) {
@@ -863,6 +810,12 @@ static void screen_loaded_cb(lv_event_t *e) {
 	// are the two halves of the same page: without this a phone looking for the
 	// player finds nothing, whatever it does.
 	bluetooth_set_discoverable(true);
+	// R1 fork 1.4.5: with the receiver on, the page opens on its tab.
+	receiver_tab = btreceiverpanel_on();
+	tabs_draw();
+	if (receiver_tab) {
+		btreceiverpanel_enter();
+	}
 }
 
 static void screen_unloaded_cb(lv_event_t *e) {
@@ -872,11 +825,9 @@ static void screen_unloaded_cb(lv_event_t *e) {
 		rename_layer_hide();
 	}
 	lv_timer_pause(poll_timer);
-	// R1 fork 1.4.4: leaving the page in any way ends the receiver, and the
-	// next visit opens on the Devices tab.
-	if (receiver_tab) {
-		show_devices();
-	}
+	// R1 fork 1.4.5: leaving only hides the tab; the receiver keeps running
+	// until its own switch (or the Bluetooth switch) turns it off.
+	btreceiverpanel_exit();
 	bluetooth_set_discoverable(false);
 	if (bluetooth_scan_running()) {
 		bluetooth_scan_stop(); // a scan nobody is watching only costs battery
@@ -987,8 +938,7 @@ void btsettings_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(btsettings_screen, switched_elsewhere_cb, LV_EVENT_REFRESH, NULL);
 	lv_obj_add_event_cb(btsettings_screen, screen_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 	switcher_attach_back_gesture(btsettings_screen);
-	switcher_set_back_guard(btsettings_screen, page_back_guard);
-	switcher_back_guard_asks(btsettings_screen); // the swipe home asks too
+	// R1 fork 1.4.5: no back guard: leaving does not stop the receiver.
 	tabs_draw();
 
 	build_rename_layer(cfg);

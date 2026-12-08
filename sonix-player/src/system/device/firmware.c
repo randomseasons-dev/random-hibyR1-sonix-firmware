@@ -63,11 +63,11 @@ const char *firmware_update_stem(void) {
 	// The recovery kernel does not check what it is given: a .upt built for
 	// another HiBy model, dropped on the card under the generic name, would be
 	// written to the flash exactly the same way, and the device would not come
-	// back. "update.upt" is a name anyone might use for anything; "r3proii.upt"
+	// back. "update.upt" is a name anyone might use for anything; "r1.upt"
 	// is a claim about which player the file is for.
 	//
-	// An unrecognised player therefore gets no name at all: a fallback would
-	// hand an R1 the R3 Pro II's image. The config key is the way out for
+	// An unrecognised player therefore gets no name at all: a fallback could
+	// hand the R1 another player's image. The config key is the way out for
 	// anyone who knows what they are doing.
 	const char *name = config_get("firmware", "name", "");
 	if (name && *name) {

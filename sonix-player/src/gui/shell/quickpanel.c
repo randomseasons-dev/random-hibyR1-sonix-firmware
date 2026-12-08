@@ -192,9 +192,8 @@ static uint32_t drag_begin_ms;
 #define FLICK_SPEED_PX_S 500
 
 // How far a drag has to travel before the release opens or closes rather than
-// snapping back. Fixed pixels and not a share of the panel: both players have
-// the same 480-wide glass, so the same gesture decides the same way on the
-// 720-tall R3 Pro II and the 800-tall R1. 180 is a quarter of 720.
+// snapping back. Fixed pixels and not a share of the panel: 180 on the R1's
+// 480 x 800 glass.
 #define DRAG_COMMIT_PX 180
 
 // ---------------------------------------------------------------------------

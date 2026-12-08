@@ -1,6 +1,6 @@
 # Features
 
-This is everything Sonix Player can do today, on both the **R1** and the **R3 Pro II** unless it says otherwise.
+Everything this firmware can do on the **HiBy R1**.
 
 > If something is not on this page, Sonix Player does not do it yet. It is not a bug: open a **Feature request**.
 
@@ -73,7 +73,7 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 ## Sound
 
-- **Graphic EQ** - 10 bands, ±12 dB, with 10 presets (Flat, Rock, Pop, Jazz, Classical, Dance, Bass, Treble, Vocal, Acoustic) and as many of your own as you like.
+- **Graphic EQ** - 10 bands, �12 dB, with 10 presets (Flat, Rock, Pop, Jazz, Classical, Dance, Bass, Treble, Vocal, Acoustic) and as many of your own as you like.
 - **Parametric EQ (PEQ)** - 10 bands, each with its own frequency, gain, Q and shape (peak, low shelf, high shelf, low pass, high pass), plus a preamp. The graph shows the real curve. Tap a number to type it on a keypad.
   > PEQ presets are `.txt` files in the `PEQ` folder of the card, in the Equalizer APO format.
 - **AutoEq** - type the name of your headphones and the player downloads their correction over Wi-Fi.
@@ -82,14 +82,14 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 - **Crossfeed** - mixes a bit of each channel into the other, like speakers do.
 - **Channel balance** and **Mono audio**.
 - The EQ, PEQ and MSEB also work on radio and streaming.
-- **DAC settings** - 4 digital filters, DRE, NOS, high gain, and gain compensation for DSD.
+- **DAC settings** - digital filters, NOS, and gain compensation for DSD.
 - **DSD** - played natively, or converted to PCM when the output cannot take it (for example over Bluetooth).
 
 ## Volume and outputs
 
 - **The same volume curve** as the stock player.
-- **Remember volume** - one level for each output: 3.5 mm, 4.4 mm, USB-C and Bluetooth.
-- **Volume limit** - a maximum volume for each output.
+- **Remember volume** - one level for each output: 3.5 mm, USB-C and Bluetooth.
+- **Volume limit** - a maximum volume for the headphones and one for Bluetooth; the slider ends at your limit.
 - **Volume steps** - how much one press of the volume key changes the volume.
 - **Line out** - the jack goes to a fixed level for an amplifier, and your volume comes back when you turn it off.
 - **USB DAC** - connect the player to a computer and it becomes its sound card, from 32 kHz to 384 kHz. You can choose whether it charges at the same time.
@@ -190,9 +190,9 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 - **Dark and light theme**, accent colours, and a **dynamic tint** that colours the whole interface with the accent.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
-- **Brightness** down to 1%, **screen-off time**, **double tap to wake**, and **rotate the screen** by 180°.
+- **Brightness** down to 1%, **screen-off time**, and **rotate the screen** by 180�.
 - **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.
-  > Pictures must be JPEG (not progressive), portrait, and no larger than 480x720 on the R3 Pro II or 480x800 on the R1.
+  > Pictures must be JPEG (not progressive), portrait, and no larger than 480x800.
 - **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.
   > Put JPEG or PNG pictures in the `Bootlogo` folder. They are cropped to fill the screen.
 
@@ -200,15 +200,15 @@ This is everything Sonix Player can do today, on both the **R1** and the **R3 Pr
 
 - **Standby** after the time you choose, and **auto power-off** when nothing is playing.
 - **Battery screen when off** - plug in the charger with the player off and you see the battery level. Press the power button to see it again, hold it to start the player.
-- **Charge limit** - stop charging before 100% to make the battery last longer: at 80% on the R1, or anywhere from 80% to 100% on the R3 Pro II. On the R1 you can also limit the charging current to 500 mA.
+- **Charge limit** - stop charging at 80% or 90% to make the battery last longer (on at 80% by default), and gentle 500 mA charging (on by default).
 - **Low battery** - a warning at 5%, and at 1% the player turns itself off with a 10 second countdown, also in standby.
-- **LED** - on or off, and off in standby.
+- **LED** - blue blinks while music plays and stays on otherwise, red breathes while charging; can be turned off.
 - **Power menu** - slide to power off or restart.
 
 ## System
 
 - **Date and time** - automatic over Wi-Fi (the time zone is found by itself) or set by hand, with 24-hour or AM/PM clock and daylight saving time.
-- **Languages** - English, Italiano, Deutsch, Español, Français, Nederlands, Norsk, Polski, Português BR, Čeština, Russian, Українська, Chinese and Japanese. Titles in Korean, Thai and Arabic are shown too.
+- **Language** - English. Song titles in Japanese, Chinese, Korean, Thai, Arabic and Hebrew are shown too.
 - **Firmware update** - over the internet with the full list of changes, or from a `.upt` file on the card.
 - **About** - device, serial number, card space and version.
 - **Factory reset** - settings, Wi-Fi networks and Bluetooth devices are erased. The music on the card is not touched.

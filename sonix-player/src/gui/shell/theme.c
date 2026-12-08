@@ -4,7 +4,12 @@
 #include "src/system/core/config.h"
 
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
+#include <string.h>
+
+// lv_image_cache_drop() lives here since LVGL 9.2; lvgl.h does not pull it in.
+#include "lvgl/src/misc/cache/instance/lv_image_cache.h"
 
 lv_style_t theme_style_screen;
 lv_style_t theme_style_panel;
@@ -354,6 +359,172 @@ void theme_notify_screen_shown(lv_obj_t *screen) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// the page background: two soft glows
+// ---------------------------------------------------------------------------
+//
+// Behind every page: the accent glowing in from the top-left corner and a
+// violet one from the bottom-right, over the theme's window colour. Painted
+// once into one screen-sized RGB565 picture (480 x 800 x 2 bytes = 750 KiB),
+// which every page then shows as its background image, and painted again on a
+// theme, accent or tint change. No storage is used.
+//
+// The picture is only made when the system has plenty of memory to spare
+// (BACKDROP_MIN_FREE_KB available after it). Without that, or when the
+// allocation fails, the pages keep the plain window colour as before.
+
+#define BACKDROP_MIN_FREE_KB (16 * 1024)
+
+static const int8_t BACKDROP_BAYER4[4][4] = {
+	{-4, 2, -3, 3},
+	{4, -2, 5, -1},
+	{-3, 3, -4, 2},
+	{5, -1, 4, -2},
+};
+
+static uint16_t *backdrop_px;
+static lv_image_dsc_t backdrop_dsc;
+static lv_style_t theme_style_backdrop;
+static bool backdrop_tried;
+
+// MemAvailable from /proc/meminfo, in KiB; -1 when it cannot be read.
+static long mem_available_kb(void) {
+	FILE *f = fopen("/proc/meminfo", "r");
+	if (!f) {
+		return -1;
+	}
+	char line[128];
+	long kb = -1;
+	while (fgets(line, sizeof(line), f)) {
+		if (sscanf(line, "MemAvailable: %ld kB", &kb) == 1) {
+			break;
+		}
+	}
+	fclose(f);
+	return kb;
+}
+
+static inline uint16_t backdrop_565(float r, float g, float b, int offset) {
+	int c[3] = {(int)(r + 0.5f) + offset, (int)(g + 0.5f) + offset, (int)(b + 0.5f) + offset};
+	for (int i = 0; i < 3; i++) {
+		if (c[i] < 0) {
+			c[i] = 0;
+		} else if (c[i] > 255) {
+			c[i] = 255;
+		}
+	}
+	return (uint16_t)(((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3));
+}
+
+// How strong a glow is at a point: full at its centre, gone at 60%% of the
+// ellipse given by the two radii.
+static inline float glow_at(float dx, float dy, float rx, float ry, float strength) {
+	float t = sqrtf((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry)) / 0.6f;
+	return t >= 1.0f ? 0.0f : strength * (1.0f - t);
+}
+
+static void backdrop_paint(void) {
+	if (!backdrop_px) {
+		return;
+	}
+	int w = (int)backdrop_dsc.header.w;
+	int h = (int)backdrop_dsc.header.h;
+	lv_color_t bg = active->screen_bg;
+	lv_color_t acc = active->accent;
+	const lv_color_t violet = LV_COLOR_MAKE(145, 65, 172);
+	float a1 = active->dark ? 0.38f : 0.30f; // accent, top-left
+	float a2 = active->dark ? 0.30f : 0.22f; // violet, bottom-right
+
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			float r = bg.red, g = bg.green, b = bg.blue;
+			float v = glow_at((float)(w - x), (float)(h - y), 1.1f * w, 0.65f * h, a2);
+			r += (violet.red - r) * v;
+			g += (violet.green - g) * v;
+			b += (violet.blue - b) * v;
+			float k = glow_at((float)x, (float)y, 1.2f * w, 0.7f * h, a1);
+			r += (acc.red - r) * k;
+			g += (acc.green - g) * k;
+			b += (acc.blue - b) * k;
+			backdrop_px[(size_t)y * w + x] = backdrop_565(r, g, b, BACKDROP_BAYER4[y & 3][x & 3]);
+		}
+	}
+	lv_image_cache_drop(&backdrop_dsc);
+}
+
+// Makes the picture the first time a page is shown, if there is room for it.
+static bool backdrop_ready(void) {
+	if (backdrop_px) {
+		return true;
+	}
+	if (backdrop_tried) {
+		return false;
+	}
+	backdrop_tried = true;
+
+	lv_display_t *disp = lv_display_get_default();
+	int w = disp ? lv_display_get_horizontal_resolution(disp) : 0;
+	int h = disp ? lv_display_get_vertical_resolution(disp) : 0;
+	if (w <= 0 || h <= 0) {
+		return false;
+	}
+	size_t bytes = (size_t)w * h * 2;
+	long free_kb = mem_available_kb();
+	if (free_kb < 0 || free_kb - (long)(bytes / 1024) < BACKDROP_MIN_FREE_KB) {
+		printf("theme: page background off, %ld KiB available\n", free_kb);
+		return false;
+	}
+	backdrop_px = malloc(bytes);
+	if (!backdrop_px) {
+		printf("theme: page background off, no memory for %zu bytes\n", bytes);
+		return false;
+	}
+	memset(&backdrop_dsc, 0, sizeof(backdrop_dsc));
+	backdrop_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+	backdrop_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+	backdrop_dsc.header.w = (uint32_t)w;
+	backdrop_dsc.header.h = (uint32_t)h;
+	backdrop_dsc.header.stride = (uint32_t)w * 2;
+	backdrop_dsc.data_size = (uint32_t)bytes;
+	backdrop_dsc.data = (const uint8_t *)backdrop_px;
+	backdrop_paint();
+
+	lv_style_init(&theme_style_backdrop);
+	lv_style_set_bg_image_src(&theme_style_backdrop, &backdrop_dsc);
+	lv_style_set_bg_image_opa(&theme_style_backdrop, LV_OPA_COVER);
+	printf("theme: page background on (%ld KiB were available)\n", free_kb);
+	return true;
+}
+
+void theme_backdrop_attach(lv_obj_t *screen) {
+	if (!screen || lv_obj_get_parent(screen)) {
+		return; // whole screens only: the picture is placed on the object's centre
+	}
+	if (lv_obj_get_style_bg_image_src(screen, LV_PART_MAIN)) {
+		return; // already has it, or a picture of its own
+	}
+	if (lv_obj_get_style_bg_opa(screen, LV_PART_MAIN) < LV_OPA_COVER ||
+		!lv_color_eq(lv_obj_get_style_bg_color(screen, LV_PART_MAIN), active->screen_bg)) {
+		return; // a page with a colour of its own (a reader, a game) keeps it
+	}
+	if (!backdrop_ready()) {
+		return;
+	}
+	lv_obj_add_style(screen, &theme_style_backdrop, LV_PART_MAIN);
+}
+
+void theme_backdrop_fill(lv_obj_t *obj, int screen_y) {
+	if (!obj || !backdrop_ready()) {
+		return;
+	}
+	lv_obj_t *picture = lv_image_create(obj);
+	lv_image_set_src(picture, &backdrop_dsc);
+	lv_obj_remove_flag(picture, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_flag(picture, LV_OBJ_FLAG_IGNORE_LAYOUT);
+	lv_obj_set_pos(picture, 0, -screen_y);
+	lv_obj_move_to_index(picture, 0);
+}
+
 // Repaints after a palette change: the page on screen and the three layers the
 // status bar, the player sheet and the popups live on, then the callbacks,
 // which catch what cannot be expressed as a shared style -- an icon recoloured
@@ -361,6 +532,8 @@ void theme_notify_screen_shown(lv_obj_t *screen) {
 // page, on screen or not, and cost about as much as one frame in total.
 static void refresh_all(void) {
 	palette_generation++;
+
+	backdrop_paint(); // the glows follow the theme and the accent
 
 	lv_obj_t *screen = lv_screen_active();
 	screen_is_stale(screen);

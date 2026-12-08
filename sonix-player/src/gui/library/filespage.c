@@ -25,6 +25,7 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/toast.h"
+#include "src/gui/wireless/wifitransfer.h"
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
 #include "src/system/device/system.h"
@@ -1182,7 +1183,7 @@ void filespage_init(gui_config_t *cfg) {
 
 	lv_obj_add_style(filespage_screen, &theme_style_screen, 0);
 	title_label = settingsrow_title(filespage_screen, cfg, "file_explorer");
-	settingsrow_title_corner_slots(title_label, cfg, 1);
+	settingsrow_title_corner_slots(title_label, cfg, 2);
 
 	// The one thing on this page that is about the folder rather than about an
 	// entry in it, so it is a corner button and not a row of the menu.
@@ -1200,6 +1201,24 @@ void filespage_init(gui_config_t *cfg) {
 	lv_obj_add_style(newdir_glyph, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(newdir_glyph, LV_OPA_COVER, 0);
 	lv_obj_center(newdir_glyph);
+
+	// Wi-Fi transfer: the card, opened to a web browser on the same network.
+	// Only from here, the place the card's files are. The page itself says
+	// when Wi-Fi is not connected, and its server runs only while it is open.
+	lv_obj_t *transfer_btn = lv_btn_create(filespage_screen);
+	lv_obj_set_size(transfer_btn, 56, 56);
+	lv_obj_align(transfer_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding - (56 + 6), cfg->padding + cfg->top_bar_height);
+	lv_obj_set_style_bg_opa(transfer_btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_border_width(transfer_btn, 0, 0);
+	lv_obj_set_style_shadow_width(transfer_btn, 0, 0);
+	lv_obj_set_style_pad_all(transfer_btn, 0, 0);
+	lv_obj_add_event_cb(transfer_btn, switch_screen_cb, LV_EVENT_CLICKED, wifitransfer_screen);
+
+	lv_obj_t *transfer_glyph = lv_image_create(transfer_btn);
+	lv_image_set_src(transfer_glyph, &icon_wifi_transfer_quick);
+	lv_obj_add_style(transfer_glyph, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(transfer_glyph, LV_OPA_COVER, 0);
+	lv_obj_center(transfer_glyph);
 
 	int content_top = settingsrow_content_top(cfg);
 

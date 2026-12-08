@@ -228,7 +228,7 @@ static void loaded_cb(lv_event_t *e) {
 }
 
 void dacpage_init(gui_config_t *cfg) {
-	lv_obj_t *container = settingsrow_page(dacpage_screen, cfg, "dac");
+	lv_obj_t *container = settingsrow_page(dacpage_screen, cfg, "dac_wired");
 
 	// The mode is a switch, not a side effect of arriving: the page can be
 	// looked at, and the charging button read, without the cable being taken

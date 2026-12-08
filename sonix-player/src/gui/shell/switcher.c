@@ -527,6 +527,8 @@ static void load_screen(lv_obj_t *target_screen) {
 	// it was last walked for; this is where it catches up, one page at a time
 	// instead of all of them at the moment of the change.
 	theme_notify_screen_shown(target_screen);
+	// The two-glow page background, put on each page the first time it is shown.
+	theme_backdrop_attach(target_screen);
 
 	lv_screen_load(target_screen);
 }

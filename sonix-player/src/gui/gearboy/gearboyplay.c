@@ -27,8 +27,8 @@ lv_obj_t *gearboyplay_screen;
 // the layout
 // ---------------------------------------------------------------------------
 //
-// The panel is 480 wide and 720 (R3 Pro II) or 800 (R1) tall. The game screen
-// takes the first 432 rows at 3x; the controls take the rest.
+// The R1's panel is 480 wide and 800 tall. The game screen takes the first
+// 432 rows at 3x; the controls take the rest.
 //
 // D-pad on the left, A/B on the right and diagonal with A higher. The sizes are
 // in pixels because the same rectangles go to gbinput, which works in screen

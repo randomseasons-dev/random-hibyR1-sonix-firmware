@@ -17,14 +17,8 @@ int axpcharge_config_limit(void) {
 	return config_get_int("power", "charge_limit_step", 80) == 90 ? 90 : 80;
 }
 
-bool axpcharge_applies(void) {
-	static int answer = -1;
-	if (answer < 0) {
-		const sysinfo_model_t *model = sysinfo_model();
-		answer = model ? model->pmic_charger : access(MP2731_NODE, F_OK) != 0;
-	}
-	return answer != 0;
-}
+// The R1 is charged by the AXP2101 alone: no MP2731 charger chip on the board.
+bool axpcharge_applies(void) { return true; }
 
 #ifdef HOST_BUILD
 

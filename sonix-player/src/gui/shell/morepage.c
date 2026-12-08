@@ -16,7 +16,7 @@ lv_obj_t *morepage_screen;
 
 void morepage_init(gui_config_t *cfg) {
 	const grid_entry_t entries[] = {
-		{"dac", &icon_menu_dac, &dacpage_screen, NULL},
+		{"dac_wired", &icon_menu_dac, &dacpage_screen, NULL},
 #if GB_CORE
 		// The Game Boy emulator. Present only when the binary was built with
 		// GB=1 (see the Makefile).

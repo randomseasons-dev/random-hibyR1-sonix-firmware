@@ -170,8 +170,8 @@ static int polls_since_stop = POLLS_FAST_AFTER_STOP;
 // full-width square cover on top of it.
 #define PLAYER_MENU_MIN_HEIGHT 210
 
-// The controls block as the R3 Pro II has it, 720 - 480. A taller panel (the
-// R1's 800) spreads what it has over the rows rather than leaving it empty
+// The controls block on a 720-tall panel, 720 - 480. The R1's 800-tall panel
+// spreads what it has over the rows rather than leaving it empty
 // above and below them: a fifth to each end and a fifth to each of the three
 // gaps between the four rows.
 #define PLAYER_MENU_REF_HEIGHT 240

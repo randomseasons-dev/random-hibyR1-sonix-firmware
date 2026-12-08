@@ -64,6 +64,13 @@ void theme_init(void);
 // was hidden when the palette moved, and does nothing when it was not.
 void theme_notify_screen_shown(lv_obj_t *screen);
 
+// The page background (two soft glows), put on a whole screen whose colour is
+// the theme's window colour. Does nothing when there is no memory to spare.
+void theme_backdrop_attach(lv_obj_t *screen);
+// The same background inside `obj`, an opaque strip that sits `screen_y`
+// pixels down the screen, so it lines up with the page around it.
+void theme_backdrop_fill(lv_obj_t *obj, int screen_y);
+
 const theme_palette_t *theme(void);
 bool theme_is_dark(void);
 

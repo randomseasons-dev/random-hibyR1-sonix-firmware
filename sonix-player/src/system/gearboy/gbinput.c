@@ -59,9 +59,9 @@ static void (*volatile home_cb)(void); // R1 fork 1.4.2
 void gbinput_set_home_cb(void (*on_home)(void)) { home_cb = on_home; }
 
 // The screen size raw coordinates are mapped onto, set by gbinput_set_glass().
-// Defaults to the R3 Pro II's panel. (Not panel_: PANEL_H is panel.h's guard.)
+// Defaults to the R1's panel. (Not panel_: PANEL_H is panel.h's guard.)
 static int glass_w = 480;
-static int glass_h = 720;
+static int glass_h = 800;
 
 static int abs_min_x, abs_max_x, abs_min_y, abs_max_y;
 

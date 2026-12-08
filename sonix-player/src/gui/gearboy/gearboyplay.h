@@ -8,10 +8,9 @@
 // The play screen: the Game Boy scaled three times at the top, the controls
 // below.
 //
-// 160x144 times three is 480x432, exactly the panel width on both players and
-// 432 of its rows. What is left is the button pad: 288 rows on the R3 Pro II,
-// which happens to be almost exactly the screen-to-buttons proportion of a real
-// Game Boy, and 368 on the R1, where the extra 80 hold Select and Start.
+// 160x144 times three is 480x432, exactly the panel width and 432 of its rows.
+// What is left is the button pad: 368 rows on the R1, which hold the D-pad,
+// A/B, and Select and Start under them.
 
 extern lv_obj_t *gearboyplay_screen;
 

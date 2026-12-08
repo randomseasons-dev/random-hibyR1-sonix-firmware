@@ -134,14 +134,8 @@ bool usbc_port_attached(void) { return usbc_attached(); }
 // not.
 #define CS43131_REG_NODE "/sys/bus/i2c/devices/3-0030/write_reg_val"
 
-bool alsa_board_is_cs43131(void) {
-	static int answer = -1;
-	if (answer < 0) {
-		const sysinfo_model_t *model = sysinfo_model();
-		answer = model ? model->cs43131 : access(CS43131_REG_NODE, F_OK) == 0;
-	}
-	return answer != 0;
-}
+// The R1 has one CS43131 and no HBC3000.
+bool alsa_board_is_cs43131(void) { return true; }
 
 static bool lineout_on;
 static int lineout_saved_percent = -1;

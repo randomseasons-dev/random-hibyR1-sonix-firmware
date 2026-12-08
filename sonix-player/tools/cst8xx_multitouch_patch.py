@@ -3,7 +3,7 @@
 Removes the one-contact cap from the R1's touchscreen driver.
 
 The Hynitron CST8xx panel tracks two fingers, and cst8xx_touch.ko reports one.
-Unlike the R3 Pro II's gt9xx, the cap here is not a rate limit and not the
+The cap is not a rate limit and not the
 insmod line: hyn_ts_init() writes the number 1 into the driver's own
 max_touch_number field with an immediate, a single instruction, and the module
 parameter of the same name is never read by any code in the module.
@@ -37,7 +37,7 @@ simply be copied next to it.
 Both files are backed up next to themselves with a .orig suffix before anything
 is written, and --revert puts them back.
 
-PATCHES.md has the full account, this driver and the R3 Pro II's.
+PATCHES.md has the full account.
 """
 
 import argparse

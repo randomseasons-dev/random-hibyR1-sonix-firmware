@@ -27,9 +27,8 @@
 // assembles a firmware image can write it from the build script. A missing or
 // unreadable file is not an error: the entries show a dash.
 //
-// "device-name" is what tells one player from another. The firmware packer
-// writes a different one into each image, and it is the whole of what this
-// binary knows about which machine it woke up on -- see sysinfo_model().
+// "device-name" names the player. The firmware packer writes it into the
+// image, and sysinfo_model() checks it is the R1 this binary is built for.
 
 // Rereads the file. Called once at startup; the functions below do not touch
 // the disk.
@@ -39,7 +38,7 @@ void sysinfo_load(void);
 const char *sysinfo_os_version(void);
 const char *sysinfo_build_version(void);
 
-// The name of the player, verbatim from the file: "HiBy R3 Pro II", "HiBy R1".
+// The name of the player, verbatim from the file: "HiBy R1".
 // "" when the file does not say.
 const char *sysinfo_device_name(void);
 
@@ -68,11 +67,6 @@ typedef struct {
 	int panel_height;
 	const char *update_stem; // "<stem>.upt" is the update file this player accepts
 	const char *serial_prefix; // what the number on the box starts with
-	bool pmic_charger;		   // charged by the AXP2101 alone, no MP2731 (axpcharge.h)
-	bool cs43131;			   // one CS43131, 3.5 mm only, no HBC3000 (alsa-controls.h)
-	bool tap_wake;			   // the touch controller can wake the screen (power.h)
-	bool one_flank;			   // every button on the right flank (remap.c)
-	bool media_keys_swapped;   // KEY_NEXTSONG is the upper skip key, not next (system.c)
 } sysinfo_model_t;
 
 // The entry for the name in the file, or NULL when the file says nothing or
@@ -87,8 +81,8 @@ const sysinfo_model_t *sysinfo_model_by_panel(int width, int height);
 
 // The device serial number: the model's prefix plus the first eight hex digits
 // (upper case) of the SoC efuse chip id (/proc/jz/efuse/efuse_chip_id, line
-// "CHIP_ID: <32 hex>"). It is exactly the number printed on the box of either
-// model (chip id 90a70a42... -> box R3PII90A70A42). "" when the node
+// "CHIP_ID: <32 hex>"). It is exactly the number printed on the box
+// (chip id 90a70a42... -> box R190A70A42). "" when the node
 // is absent (the host build, or a firmware without the efuse module) or the
 // model is unknown. Read once and kept: efuses do not change.
 const char *sysinfo_serial_number(void);

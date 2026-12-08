@@ -3701,6 +3701,9 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 		lv_obj_set_size(p->head_bar, cfg->screen_width, content_top - cfg->top_bar_height);
 		lv_obj_align(p->head_bar, LV_ALIGN_TOP_LEFT, 0, cfg->top_bar_height);
 		lv_obj_set_scrollable(p->head_bar, false);
+		// The page background inside the bar, lined up with the page, so the bar
+		// is not a flat strip across the glow.
+		theme_backdrop_fill(p->head_bar, cfg->top_bar_height);
 		// It takes the presses on it, so a row passing under the heading is not
 		// tapped through it; the page's own gestures still start there.
 		lv_obj_set_clickable(p->head_bar, true);

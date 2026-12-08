@@ -1912,14 +1912,8 @@ bool power_screen_always_on(void) { return g_screen_always_on; }
 
 bool power_double_tap_wake_enabled(void) { return g_double_tap_wake; }
 
-bool power_double_tap_wake_supported(void) {
-	static int answer = -1;
-	if (answer < 0) {
-		const sysinfo_model_t *model = sysinfo_model();
-		answer = model ? model->tap_wake : access(GESTURE_WAKE_NODE, F_OK) == 0;
-	}
-	return answer != 0;
-}
+// The R1's touch controller cannot wake the screen.
+bool power_double_tap_wake_supported(void) { return false; }
 
 void power_set_double_tap_wake(bool enabled) {
 	if (!power_double_tap_wake_supported()) {

@@ -65,6 +65,11 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	lv_obj_set_size(tile, width, height);
 	lv_obj_add_style(tile, &theme_style_card, 0);
 	lv_obj_add_style(tile, &theme_style_card_pressed, LV_STATE_PRESSED);
+	// No card behind the tile: the ringed icon stands straight on the page
+	// background. The card colour still comes up while the tile is pressed, so
+	// a tap is seen.
+	lv_obj_set_style_bg_opa(tile, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, LV_STATE_PRESSED);
 	lv_obj_set_style_radius(tile, TILE_RADIUS, 0);
 	lv_obj_set_style_shadow_width(tile, 0, 0);
 	lv_obj_set_style_pad_all(tile, 8, 0);

@@ -15,7 +15,7 @@
 //
 // How the stock binary does it, from the disassembly:
 //
-//   name = config("firmware_name"); if empty -> config("device")  ("R3PROII")
+//   name = config("firmware_name"); if empty -> config("device")  ("R1")
 //   tolower(name); sprintf(path, "a:\\%s.upt", name)
 //   look for "a:\update.upt" first, then "a:\<name>.upt"
 //   if neither exists   -> error: no system update file found
@@ -34,13 +34,12 @@
 // in recovery and can be sent home again.
 
 // The name of this model's update file without ".upt": [firmware] name in
-// the config when set, otherwise the model table's update_stem ("r3proii",
-// "r1"). NULL when system-info.json names no model this build knows.
+// the config when set, otherwise the model table's update_stem ("r1"). NULL when system-info.json names no model this build knows.
 const char *firmware_update_stem(void);
 
 // Looks for the update file on the card. Returns true and fills `out` with its
 // full path when one is there. The name must be the device's own --
-// "r3proii.upt" -- in any mixture of upper and lower case; nothing else is
+// "r1.upt" -- in any mixture of upper and lower case; nothing else is
 // accepted, "update.upt" included.
 bool firmware_update_file_find(char *out, size_t out_size);
 

@@ -10,8 +10,7 @@ starting that project.
 
 Everything the player can do is listed in **[FEATURES.md](FEATURES.md)**.
 
-> **HiBy R1 only.** Never flash this on any other player. The update process
-> doesn't check which device a file is for, and the wrong one can brick it.
+> **HiBy R1 only.** Never flash this on any other player.
 
 ## Install
 
@@ -20,9 +19,14 @@ Everything the player can do is listed in **[FEATURES.md](FEATURES.md)**.
 2. Charge the player **above 30%**.
 3. Copy `r1.upt` to the **root of the microSD card** and put the card in.
 4. Start the update:
-   - **from HiBy's firmware**: use its firmware update from the microSD card.
    - **from this firmware**: Settings > System > Update firmware > From SD card.
 5. Wait. It says "Upgrading...", then "Succeeded", and restarts by itself.
+
+another method:
+1. Copy `r1.upt` to the **root of the microSD card** and put the card in.
+2. Shutdown the device
+3. Hold power button + volume up.
+The device will flash the firmware automatically while booting up.  
 
 Already running it? Settings > System > Update firmware > **Via internet**
 downloads the newest release for you.

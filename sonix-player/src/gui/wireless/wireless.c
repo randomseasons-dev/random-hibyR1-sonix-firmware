@@ -2,6 +2,7 @@
 
 #include "lvgl/lvgl.h"
 
+#include "src/gui/audio/dacpage.h"
 #include "src/gui/wireless/airplay.h"
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/wireless/dlna.h"
@@ -21,6 +22,8 @@ void wireless_init(gui_config_t *cfg) {
 		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
 		// R1 fork: Wi-Fi transfer and SonixLink are removed.
 		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
+		// R1 fork 1.4.10: the USB DAC lives with the other connections.
+		{"dac_wired", &icon_menu_dac, &dacpage_screen, NULL},
 	};
 
 	// Two columns and three rows' worth of tile, like the Music section, so a

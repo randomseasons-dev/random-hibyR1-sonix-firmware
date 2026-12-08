@@ -2,7 +2,6 @@
 
 #include "lvgl/lvgl.h"
 
-#include "src/gui/audio/dacpage.h"
 #include "src/gui/audio/metronomepage.h"
 #include "src/gui/ebook/ebookpage.h"
 #include "src/gui/flappybird/flappybird.h"
@@ -16,7 +15,6 @@ lv_obj_t *morepage_screen;
 
 void morepage_init(gui_config_t *cfg) {
 	const grid_entry_t entries[] = {
-		{"dac_wired", &icon_menu_dac, &dacpage_screen, NULL},
 #if GB_CORE
 		// The Game Boy emulator. Present only when the binary was built with
 		// GB=1 (see the Makefile).

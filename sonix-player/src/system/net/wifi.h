@@ -135,6 +135,8 @@ void wifi_forget(const char *ssid);
 // about. Reading WIFI_OP_OK or WIFI_OP_FAILED clears it back to idle, so the
 // page shows each outcome exactly once.
 wifi_op_t wifi_take_op_result(char *ssid_out, int ssid_size);
+// True while a join, a disconnect or a forget is still in progress.
+bool wifi_op_running(void);
 
 // Why the last connect failed. Unlike the result above this is not consumed by
 // reading it: it is set when an attempt ends and stays until the next one

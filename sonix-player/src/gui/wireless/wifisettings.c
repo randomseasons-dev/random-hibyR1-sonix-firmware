@@ -40,13 +40,19 @@ static lv_timer_t *poll_timer;
 
 static uint32_t drawn_serial = 0xFFFFFFFFu;
 static bool drawn_enabled;
-// Whether a scan was running the last time the list was drawn.
+// Whether the list was drawn as "Searching..." (a sweep running and no network
+// to show yet), and whether it has rows of networks on it.
 //
-// The list is otherwise rebuilt only when the networks found change, and with
-// an empty list nothing changes: switching Wi-Fi on would leave "no networks
-// found" on screen for the whole sweep, which is exactly when the right answer
-// is "searching".
-static bool drawn_scanning;
+// A sweep with networks already on screen leaves them there: they stay
+// tappable, and the list is redrawn once, when the new results arrive. Only an
+// empty list turns into "Searching..." -- switching Wi-Fi on would otherwise
+// leave "no networks found" on screen for the whole sweep.
+static bool drawn_placeholder;
+static bool drawn_has_rows;
+
+// Set when the password page is opened, so coming back from it does not start
+// a new sweep that would sit behind the join that was just asked for.
+static bool back_from_password;
 
 // Whether a sweep has been asked for since the radio came up.
 //
@@ -247,6 +253,7 @@ static void ask_for_password(const char *ssid) {
 	password_eye_refresh();
 	keyboard_reset(password_keyboard);
 	keyboard_set_visible(password_keyboard, true);
+	back_from_password = true;
 	switch_screen(password_screen);
 }
 
@@ -463,6 +470,8 @@ static void add_row(lv_obj_t *parent, const wifi_network_t *net, bool with_menu)
 static void rebuild_list(void) {
 	lv_obj_clean(list);
 	lv_obj_clean(current_list);
+	drawn_placeholder = false;
+	drawn_has_rows = false;
 
 	bool on = wifi_get_enabled() && wifi_available();
 	if (!on) {
@@ -497,10 +506,11 @@ static void rebuild_list(void) {
 		lv_obj_set_hidden(current_list, true);
 	}
 
-	// A sweep replaces the list rather than sitting under it: the rows are the
-	// previous sweep's, and leaving them up while a new one runs invites a tap
-	// on a network that is no longer there.
-	if (searching_now()) {
+	// "Searching..." only stands in for an empty list. With networks already
+	// found they stay on screen through the next sweep, so a tap always lands
+	// on something; one that has gone out of range just fails to join.
+	if (searching_now() && count - (current >= 0 ? 1 : 0) == 0) {
+		drawn_placeholder = true;
 		lv_obj_t *row = lv_obj_create(list);
 		lv_obj_remove_style_all(row);
 		lv_obj_set_width(row, lv_pct(100));
@@ -528,6 +538,7 @@ static void rebuild_list(void) {
 		add_row(list, &networks[i], false);
 		shown++;
 	}
+	drawn_has_rows = shown > 0;
 
 	if (shown == 0) {
 		lv_obj_t *none = lv_label_create(list);
@@ -603,12 +614,14 @@ static void poll_cb(lv_timer_t *timer) {
 
 	refresh_status_label();
 
+	// Redrawn when the networks or the switch change, and when an empty list
+	// starts or stops "Searching...". Not at every sweep's start: tearing down
+	// rows the user may be pressing is what made taps go missing.
 	uint32_t serial = wifi_networks_serial();
-	bool scanning = searching_now();
-	if (serial != drawn_serial || on != drawn_enabled || scanning != drawn_scanning) {
+	bool want_placeholder = searching_now() && !drawn_has_rows;
+	if (serial != drawn_serial || on != drawn_enabled || want_placeholder != drawn_placeholder) {
 		drawn_serial = serial;
 		drawn_enabled = on;
-		drawn_scanning = scanning;
 		rebuild_list();
 	}
 
@@ -685,8 +698,12 @@ static void screen_loaded_cb(lv_event_t *e) {
 	lv_timer_resume(poll_timer);
 	lv_timer_ready(poll_timer);
 
-	// Arriving on the page is reason enough to start a sweep.
-	if (wifi_get_enabled()) {
+	// Arriving on the page is reason enough to start a sweep -- but not coming
+	// back from the password page, nor while a join is running: the sweep would
+	// only queue behind it.
+	bool skip = back_from_password || wifi_op_running();
+	back_from_password = false;
+	if (wifi_get_enabled() && !skip) {
 		wifi_scan_start();
 		scanned_since_on = true;
 	}

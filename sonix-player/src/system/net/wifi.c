@@ -572,7 +572,9 @@ static void do_power(bool on) {
 }
 
 // Reads the scan and the saved list, merges them, and publishes the result.
-static void refresh_networks(void) {
+// Returns how many networks the scan itself found (saved ones out of range not
+// counted).
+static int refresh_networks(void) {
 	static char scan_buf[16384];
 	static char saved_buf[4096];
 
@@ -609,6 +611,7 @@ static void refresh_networks(void) {
 			found[count++] = net;
 		}
 	}
+	int scanned = count;
 
 	// Then the saved ones: they mark what is already known and add networks that
 	// are configured but out of range right now.
@@ -665,9 +668,11 @@ static void refresh_networks(void) {
 	g_network_count = count;
 	g_serial++;
 	pthread_mutex_unlock(&lock);
+	return scanned;
 }
 
-static void do_scan(void) {
+// One sweep: asked for, given time to walk the channels, read back.
+static int scan_once(void) {
 	char reply[128];
 	char command[64];
 
@@ -688,7 +693,24 @@ static void do_scan(void) {
 		sleep_ms(300);
 	}
 
-	refresh_networks();
+	return refresh_networks();
+}
+
+// A sweep that comes back empty is often one that had not finished -- on a busy
+// band the first read can be early -- so it gets one more before the page says
+// there is nothing around. Only when empty, so a normal scan costs the same.
+static void do_scan(void) {
+	if (scan_once() > 0) {
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	bool enabled = g_enabled;
+	pthread_mutex_unlock(&lock);
+	if (!enabled) {
+		return;
+	}
+	printf("wifi: the sweep found nothing, one more\n");
+	scan_once();
 }
 
 // The id wpa_supplicant knows this SSID under, or -1.
@@ -1574,6 +1596,13 @@ wifi_op_t wifi_take_op_result(char *ssid_out, int ssid_size) {
 	}
 	pthread_mutex_unlock(&lock);
 	return op;
+}
+
+bool wifi_op_running(void) {
+	pthread_mutex_lock(&lock);
+	bool running = g_op == WIFI_OP_BUSY;
+	pthread_mutex_unlock(&lock);
+	return running;
 }
 
 wifi_fail_t wifi_last_failure(void) {

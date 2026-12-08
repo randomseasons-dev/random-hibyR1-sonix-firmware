@@ -14,6 +14,8 @@ Everything the player can do is listed in **[FEATURES.md](FEATURES.md)**.
 
 ## Install
 
+IMPORTANT: The firmware should install perfectly from latest 
+
 1. Download `r1.upt` from the
    **[latest release](https://github.com/randomseasons-dev/random-hibyR1-sonix-firmware/releases/latest)**.
 2. Charge the player **above 30%**.

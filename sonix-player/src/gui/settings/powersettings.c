@@ -369,23 +369,18 @@ void powersettings_init(gui_config_t *cfg) {
 											  auto_off_toggled_cb, auto_off_changed_cb);
 	lv_slider_set_value(auto_off_slider, auto_off_index(), LV_ANIM_OFF);
 
-	// If the charger driver has no control node there is nothing to enforce
-	// the limit with, and saying so is better than a setting that silently
-	// does nothing.
+	// The note under the auto power-off option.
 	charge_note = lv_label_create(container);
 	lv_label_set_long_mode(charge_note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_width(charge_note, lv_pct(100));
 	lv_obj_add_style(charge_note, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(charge_note, &font_ui_22, 0);
-	lv_label_set_text(charge_note, pmic || power_charge_limit_supported() ? tr("power_auto_off_note")
-																	   : tr("power_charge_limit_unavailable"));
+	lv_label_set_text(charge_note, tr("power_auto_off_note"));
 
 	// Everything saved becomes effective now, at startup -- including the LED
 	// standby option, which lives in led.c rather than power.c.
 	powersettings_apply();
 	refresh_labels();
 	// R1 fork: the 80% / 90% pills are hand-painted in the accent colour.
-	if (pmic) {
-		theme_register_refresh(refresh_labels);
-	}
+	theme_register_refresh(refresh_labels);
 }

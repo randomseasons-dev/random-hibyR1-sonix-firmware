@@ -683,39 +683,7 @@ bool chargescreen_mark(int mark) { return axpcharge_reg_write(AXP_REG_MARK, (uin
 // The charge limit the settings ask for, as powersettings_apply() sets it once
 // the interface is up: the drivers start every boot without it.
 static void apply_charge_limit(void) {
-	if (axpcharge_applies()) {
-		axpcharge_set(axpcharge_config_limit(), config_get_bool("power", "charge_500ma", true));
-	} else {
-		power_set_charge_limit((int)config_get_int("power", "charge_limit", 100));
-	}
-}
-
-// The power key, down at this moment.
-static bool power_key_down(void) {
-	int keys = open_keys();
-	if (keys < 0) {
-		return false;
-	}
-	unsigned long bits[KEY_MAX / (8 * sizeof(unsigned long)) + 1];
-	memset(bits, 0, sizeof(bits));
-	bool down = ioctl(keys, EVIOCGKEY(sizeof(bits)), bits) >= 0 && (bits[KEY_POWER / (8 * sizeof(unsigned long))] >> (KEY_POWER % (8 * sizeof(unsigned long))) & 1);
-	close(keys);
-	return down;
-}
-
-// The R3 Pro II: the cable reaches the MP2731 charger, not the PMIC, and the
-// status names the power-on pin for a start by the cable as for one by the
-// key. A charge is a start with the cable in and the key not held; the
-// interrupt status is logged for the record.
-static bool wanted_mp2731(uint8_t source, bool cable) {
-	uint8_t irq[3] = {0};
-	for (int i = 0; i < 3; i++) {
-		axpcharge_reg_read((uint8_t)(AXP_REG_IRQ_STATUS0 + i), &irq[i]);
-	}
-	bool key = power_key_down();
-	bool by_cable = cable && !key;
-	printf("charge: power-on status 0x%02x, irq status %02x %02x %02x, cable %s, key %s, %s\n", source, irq[0], irq[1], irq[2], cable ? "in" : "out", key ? "down" : "up", by_cable ? "a charge" : "not a charge");
-	return by_cable;
+	axpcharge_set(axpcharge_config_limit(), config_get_bool("power", "charge_500ma", true));
 }
 
 static bool wanted(void) {
@@ -737,9 +705,6 @@ static bool wanted(void) {
 		return false;
 	}
 	bool cable = cable_in();
-	if (!axpcharge_applies()) {
-		return wanted_mp2731(source, cable);
-	}
 	// Not by the key, with the cable in: the status says VBUS.
 	bool by_cable = !(source & AXP_PWRON_KEY) && cable;
 	printf("charge: power-on status 0x%02x, cable %s, %s\n", source, cable ? "in" : "out", by_cable ? "lit by the cable" : "not a charge");

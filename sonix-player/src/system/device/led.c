@@ -259,8 +259,7 @@ static void apply(void) {
 	bool charging_now = s_charging;
 
 	// The separate red classdev: the R1's red LED. Breathing while a charge goes
-	// in, released otherwise. The R3 Pro II has no such node, and its charging
-	// red comes from the pattern below.
+	// in, released otherwise.
 	int want_red = charging_now ? 1 : 0;
 	if (have_red_node && want_red != red_trigger_state) {
 		red_trigger_state = want_red;

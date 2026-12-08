@@ -8,17 +8,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MP2731_NODE "/sys/class/power_supply/mp2731-charger"
-
 int axpcharge_config_limit(void) {
 	if (!config_get_bool("power", "charge_limit_80", true)) {
 		return 0;
 	}
 	return config_get_int("power", "charge_limit_step", 80) == 90 ? 90 : 80;
 }
-
-// The R1 is charged by the AXP2101 alone: no MP2731 charger chip on the board.
-bool axpcharge_applies(void) { return true; }
 
 #ifdef HOST_BUILD
 
@@ -224,9 +219,6 @@ static void log_first_contact(void) {
 }
 
 void axpcharge_set(int limit_percent, bool limit_current) {
-	if (!axpcharge_applies()) {
-		return;
-	}
 	log_first_contact();
 	configured = true;
 	// Only the two steps the charger has a voltage for; anything else is no

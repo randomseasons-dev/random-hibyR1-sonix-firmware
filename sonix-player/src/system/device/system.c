@@ -1600,33 +1600,16 @@ static void handle_key_press(const char *node, int code, bool headset) {
 		break;
 
 	default:
-		// Double-tap wake, decided HERE rather than trusted to the driver:
-		// in doze this controller reports plain touch events (BTN_TOUCH) for
-		// every tap and no distinct gesture key ever arrives. A real KEY_*
-		// code (< 0x100) wakes at once; touch events wake only when TWO of
-		// them land within the double-tap window.
+		// With the screen off a real KEY_* code (< 0x100) wakes it at once;
+		// touch events do not.
 		if (!power_screen_is_on()) {
 			if (code < 0x100) {
 				printf("input: %s code %d while screen off -> waking\n", node, code);
 				power_notify_power_button(); // same path as a real power press
 				break;
 			}
-			// ...but only if the option is on. The controller reports taps in
-			// doze whether or not gesture mode took, so without this check a
-			// double tap would wake the screen with the setting switched off.
-			if (!power_double_tap_wake_enabled()) {
-				break;
-			}
-
-			static uint32_t last_offscreen_touch_ms; // only the touch node gets here
-			uint32_t tnow = now_ms();
-			if (tnow - last_offscreen_touch_ms <= 500) {
-				printf("input: %s double tap while screen off -> waking\n", node);
-				last_offscreen_touch_ms = 0;
-				power_notify_power_button();
-			} else {
-				last_offscreen_touch_ms = tnow;
-			}
+			// Touch never wakes it: the R1's touch controller sleeps with the
+			// panel and there is no double-tap wake.
 			break;
 		}
 		// The touch node fires BTN_TOUCH (0x14a) at every tap with the screen

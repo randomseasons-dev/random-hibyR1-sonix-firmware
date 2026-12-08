@@ -525,8 +525,6 @@ void power_set_auto_off(bool enabled, uint32_t minutes) {
 }
 
 
-static bool g_double_tap_wake; // rearmed at every blank; see power_set_double_tap_wake
-
 // ---------------------------------------------------------------------------
 // The headphone remote across a suspend
 //
@@ -1106,10 +1104,6 @@ static void suspend_to_ram(void) {
 		return;
 	}
 
-	// 1-bis. The socket in use muted by the driver, so the amplifier losing
-	//        its power is not heard in the headphones.
-	audio_park_output_before_suspend();
-
 	// 1-ter. The cable remote's module off, so its bias on the microphone ring
 	//        is gone before mem cuts the power under it.
 	headset_suspend_prepare();
@@ -1143,8 +1137,6 @@ static void suspend_to_ram(void) {
 		rtc_alarm_disarm(); // armed a moment ago for a sleep that never began
 		headset_suspend_finish();
 		headset_keys_wake();
-		// The route was parked and the DAC muted for a sleep that never began.
-		audio_start_output_reinit_after_resume();
 		return;
 	}
 	fputs("mem", f);
@@ -1166,21 +1158,8 @@ static void suspend_to_ram(void) {
 	// starts again, like any other countdown, and the instant-wake counter below
 	// is what guards against a device that wakes itself in a loop.
 
-	// The route written again before the first play opens a PCM: on the R3 Pro
-	// II that powers the HBC3000 back up, without which the first play after a
-	// standby reboots the device. It runs in the background while the screen
-	// comes back; whatever reaches the card meanwhile waits for it.
-	//
-	// And this is the whole of what a resume owes the audio path. Volume, gain,
-	// digital filter, DRE and NOS are not rewritten because they are not lost:
-	// the AXP2101 holds every rail at its working voltage through "mem"
-	// (suspend_volage == work_voltage on all four DCDCs) and the codec driver's
-	// PM callbacks are empty, so the CS43198 keeps its registers. See the note
-	// on alsa_controls_reapply() in alsa-controls.c.
-	//
-	// After a refused suspend too: the route was parked and the DAC muted all
-	// the same, and the card stays closed until the re-init has run.
-	audio_start_output_reinit_after_resume();
+	// Nothing to do for the audio path here: the R1 has one route and no
+	// bridge to power back up, and the next play opens a fresh PCM on it.
 	if (rc == 0) {
 
 		// And the same courtesy to the radio. The daemons came through the
@@ -1496,13 +1475,6 @@ void power_screen_off(void) {
 	// The screen going dark opens a new idle window: the standby countdown
 	// starts here, unless activity keeps pushing it back.
 	g_mem_active_ms = g_screen_off_at;
-
-	// Written right before the blank, either way round: the touch driver reads
-	// this flag when the blank reaches it, and chooses doze or a full
-	// power-off from it. Off has to be written too, not merely left as the
-	// settings page last put it, or the controller dozes on a night when
-	// nothing is listening for the gesture.
-	power_set_double_tap_wake(g_double_tap_wake);
 
 	set_indevs_enabled(false); // no touch events into LVGL while the panel is down
 	fade_to(BRIGHTNESS_MIN);   // smooth dim down
@@ -1902,34 +1874,6 @@ void power_set_screen_always_on(bool on) {
 }
 
 bool power_screen_always_on(void) { return g_screen_always_on; }
-
-// Double-tap-to-wake: the touch controller's gesture mode, the same sysfs
-// switch the stock player writes (echo on/off > .../gesture_sw, decompile
-// FUN_00481fc0). With it on, blanking the panel leaves the controller
-// listening for a double tap, which it reports as a power-key press -- the
-// button threads then wake the screen exactly as the real power key would.
-#define GESTURE_WAKE_NODE "/sys/devices/i2c-1/1-0014/gesture_sw"
-
-bool power_double_tap_wake_enabled(void) { return g_double_tap_wake; }
-
-// The R1's touch controller cannot wake the screen.
-bool power_double_tap_wake_supported(void) { return false; }
-
-void power_set_double_tap_wake(bool enabled) {
-	if (!power_double_tap_wake_supported()) {
-		g_double_tap_wake = false;
-		return;
-	}
-	g_double_tap_wake = enabled;
-	FILE *f = fopen(GESTURE_WAKE_NODE, "w");
-	if (!f) {
-		printf("power: gesture node %s not writable\n", GESTURE_WAKE_NODE);
-		return; // host build, or an unexpected firmware: nothing to switch
-	}
-	fputs(enabled ? "on" : "off", f);
-	fclose(f);
-	printf("power: double-tap wake %s\n", enabled ? "on" : "off");
-}
 
 void power_set_screen_off_enabled(bool enabled) { g_cfg.screen_off_enabled = enabled; }
 void power_set_screen_off_timeout(uint32_t ms) { g_cfg.screen_off_timeout_ms = ms; }

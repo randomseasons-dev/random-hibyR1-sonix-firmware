@@ -5,7 +5,7 @@
 
 // The buttons on the headphone cable.
 //
-// On the R3 Pro II no ordinary keyboard driver reads them: a dedicated module,
+// No ordinary keyboard driver reads them: a dedicated module,
 // sa_earpods_adc.ko, samples SAR ADC channel 2 every 10 ms and turns three
 // voltage windows into three keys. From its load script
 // (module_driver/sa_earpods_adc.sh):

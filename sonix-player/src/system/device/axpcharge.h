@@ -4,10 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Charging on a player whose AXP2101 PMIC is also its charger: the R1, which
-// has no MP2731. The percentage limit in power.c needs the MP2731's node, so on
-// this player there are two switches instead, both written to the PMIC over
-// I2C (bus 0, address 0x34):
+// Charging on the R1, whose AXP2101 PMIC is also its charger. Two switches,
+// both written to the PMIC over I2C (bus 0, address 0x34):
 //
 //   * the charge limit: target voltage 4.20 V ("80%") or 4.35 V ("90%")
 //     instead of the stock 4.40 V (REG64h). The charge tapers off and ends on
@@ -20,13 +18,6 @@
 // Switching either off writes back what was there before. Both are asserted
 // again every few seconds from the power tick.
 
-// True on a player charged by the PMIC alone: by the model table when
-// system-info.json names one, otherwise by the MP2731's node being absent.
-// Decides which controls the Power page shows.
-bool axpcharge_applies(void);
-
-// Applies both switches at once. Does nothing where axpcharge_applies() is
-// false.
 // R1 fork: the charge limit the settings hold, as axpcharge_set() takes it:
 // 0 when it is off, otherwise 80 or 90. On by default, at 80.
 int axpcharge_config_limit(void);

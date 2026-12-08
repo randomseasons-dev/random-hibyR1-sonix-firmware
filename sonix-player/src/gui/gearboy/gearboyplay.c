@@ -66,8 +66,8 @@ lv_obj_t *gearboyplay_screen;
 #define B_Y 592
 
 // Select and Start: two drawn pills in a row under the D-pad and A/B when the
-// panel has PILL_ROW_NEEDS rows (the R1), otherwise two invisible rectangles in
-// the bottom corners of the picture (the R3 Pro II).
+// panel has PILL_ROW_NEEDS rows (the R1's does), otherwise two invisible
+// rectangles in the bottom corners of the picture.
 #define CORNER_W 110
 #define CORNER_H 60
 #define CORNER_Y (GAME_H - CORNER_H)

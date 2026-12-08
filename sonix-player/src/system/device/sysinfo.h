@@ -16,11 +16,11 @@
 // text file next to the language directory:
 //
 //     {
-//         "device-name": "HiBy R3 Pro II",
-//         "dac-info": "Dual Cirrus Logic CS43198",
-//         "OS_version": "1.0",
-//         "Build_version": "182",
-//         "ota-repo": "Jepl4r/sonix-player"
+//         "device-name": "HiBy R1",
+//         "dac-info": "Cirrus Logic CS43131",
+//         "OS_version": "1.4.8",
+//         "build_version": "261120261333",
+//         "ota-repo": "randomseasons-dev/random-hibyR1-sonix-firmware"
 //     }
 //
 // This way updating the build number does not mean rebuilding, and whoever

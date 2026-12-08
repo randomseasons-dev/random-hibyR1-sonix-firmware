@@ -2345,9 +2345,6 @@ int main(int argc, char **argv) {
 	// The brightness picked in Settings > Screen; -1 (not set yet) keeps
 	// the adopt-the-panel's-level behaviour above.
 	power_cfg.brightness = config_get_int("screen", "brightness", -1);
-	// Double-tap wake as it was left: the touch controller's gesture switch
-	// must be told again on every boot.
-	power_set_double_tap_wake(config_get_int("screen", "double_tap_wake", 0) != 0);
 
 	power_init(&power_cfg, disp);
 

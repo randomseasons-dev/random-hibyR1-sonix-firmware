@@ -8099,3 +8099,91 @@ int library_search(const char *query, int per_category, library_search_cb_t cb, 
 	pthread_mutex_unlock(&db_lock);
 	return total;
 }
+
+// ---------------------------------------------------------------------------
+// R1 fork 1.4.2: Music stats
+//
+// Read only, from what is already kept: PLAY_COUNTS (a play counted the way
+// Last.fm counts one) against the index for the artist, genre, album, format
+// and length. Nothing new is written while music plays; these run once, when
+// the stats page is opened.
+// ---------------------------------------------------------------------------
+
+#define STAT_COLUMN(c) "(SELECT m." c " FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path LIMIT 1)"
+
+static const char *format_name(int format) {
+	switch (format) {
+	case FORMAT_WAV: return "WAV";
+	case FORMAT_MP3: return "MP3";
+	case FORMAT_FLAC: return "FLAC";
+	case FORMAT_OGG: return "Ogg Vorbis";
+	case FORMAT_DSD: return "DSD";
+	case FORMAT_AAC: return "AAC";
+	case FORMAT_OPUS: return "Opus";
+	case FORMAT_WAVPACK: return "WavPack";
+	case FORMAT_ALAC: return "ALAC";
+	case FORMAT_APE: return "APE";
+	default: return "?";
+	}
+}
+
+int library_stats_top(library_stat_t kind, library_stat_row_t *out, int max) {
+	if (!out || max <= 0) {
+		return 0;
+	}
+	const char *column = kind == LIBRARY_STAT_GENRE	 ? STAT_COLUMN("genre")
+						 : kind == LIBRARY_STAT_ALBUM	? STAT_COLUMN("album")
+						 : kind == LIBRARY_STAT_FORMAT ? STAT_COLUMN("format")
+													   : STAT_COLUMN("artist");
+	char sql[512];
+	snprintf(sql, sizeof(sql),
+			 "SELECT v, SUM(plays) AS n FROM (SELECT %s AS v, plays FROM PLAY_COUNTS)"
+			 " WHERE v IS NOT NULL AND v <> '' GROUP BY v ORDER BY n DESC LIMIT ?",
+			 column);
+
+	int count = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int(stmt, 1, max);
+		while (count < max && sqlite3_step(stmt) == SQLITE_ROW) {
+			if (kind == LIBRARY_STAT_FORMAT) {
+				snprintf(out[count].name, sizeof(out[count].name), "%s", format_name(sqlite3_column_int(stmt, 0)));
+			} else {
+				const unsigned char *text = sqlite3_column_text(stmt, 0);
+				snprintf(out[count].name, sizeof(out[count].name), "%s", text ? (const char *)text : "");
+			}
+			out[count].plays = (long)sqlite3_column_int64(stmt, 1);
+			count++;
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return count;
+}
+
+bool library_stats_totals(long *plays, long *tracks, long *seconds) {
+	bool ok = false;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db,
+								 "SELECT IFNULL(SUM(plays),0), COUNT(*), IFNULL(SUM(plays * IFNULL(" STAT_COLUMN(
+									 "duration") ", 0)),0) FROM PLAY_COUNTS",
+								 -1, &stmt, NULL) == SQLITE_OK) {
+		if (sqlite3_step(stmt) == SQLITE_ROW) {
+			if (plays) {
+				*plays = (long)sqlite3_column_int64(stmt, 0);
+			}
+			if (tracks) {
+				*tracks = (long)sqlite3_column_int64(stmt, 1);
+			}
+			if (seconds) {
+				*seconds = (long)sqlite3_column_int64(stmt, 2);
+			}
+			ok = true;
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return ok;
+}

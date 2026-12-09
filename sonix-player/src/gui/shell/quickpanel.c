@@ -6,6 +6,8 @@
 #include <string.h>
 
 #include "src/gui/wireless/airplay.h"
+#include "src/gui/apps/clockapps.h"
+#include "src/system/core/countdown.h"
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/fonts/fonts.h"
@@ -104,6 +106,7 @@ static lv_obj_t *gapless_btn;
 static lv_obj_t *always_on_btn;
 static lv_obj_t *shuffle_songs_btn;
 static lv_obj_t *shuffle_albums_btn;
+static lv_obj_t *countdown_btn; // R1 fork 1.4.2
 
 // ---------------------------------------------------------------------------
 // Which buttons the panel carries, and where
@@ -141,6 +144,7 @@ static const char *const button_key[QP_BTN_COUNT] = {
 	[QP_BTN_ALWAYS_ON] = "always_on",
 	[QP_BTN_SHUFFLE_SONGS] = "shuffle_songs",
 	[QP_BTN_SHUFFLE_ALBUMS] = "shuffle_albums",
+	[QP_BTN_COUNTDOWN] = "countdown",
 };
 
 static const char *const button_tag[QP_BTN_COUNT] = {
@@ -163,6 +167,7 @@ static const char *const button_tag[QP_BTN_COUNT] = {
 	[QP_BTN_ALWAYS_ON] = "quickpanel_always_on",
 	[QP_BTN_SHUFFLE_SONGS] = "quickpanel_shuffle_songs",
 	[QP_BTN_SHUFFLE_ALBUMS] = "quickpanel_shuffle_albums",
+	[QP_BTN_COUNTDOWN] = "countdown",
 };
 
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
@@ -1179,7 +1184,8 @@ static bool button_removed(quickpanel_button_t b) {
 // 1.4.0 took it out: a panel saved while it was gone does not mention it, and
 // it goes into the first empty place like a new one.
 static bool r1_new_button(quickpanel_button_t b) {
-	return b == QP_BTN_ALWAYS_ON || b == QP_BTN_SHUFFLE_SONGS || b == QP_BTN_SHUFFLE_ALBUMS || b == QP_BTN_AIRPLAY;
+	return b == QP_BTN_ALWAYS_ON || b == QP_BTN_SHUFFLE_SONGS || b == QP_BTN_SHUFFLE_ALBUMS || b == QP_BTN_AIRPLAY ||
+		   b == QP_BTN_COUNTDOWN;
 }
 
 static void order_load(void) {
@@ -1381,6 +1387,8 @@ static lv_obj_t *button_widget(quickpanel_button_t which) {
 		return shuffle_songs_btn;
 	case QP_BTN_SHUFFLE_ALBUMS:
 		return shuffle_albums_btn;
+	case QP_BTN_COUNTDOWN:
+		return countdown_btn;
 	default:
 		return NULL;
 	}
@@ -1608,6 +1616,8 @@ const lv_image_dsc_t *quickpanel_button_icon(quickpanel_button_t button) {
 		return &icon_shuffle;
 	case QP_BTN_SHUFFLE_ALBUMS:
 		return &icon_album;
+	case QP_BTN_COUNTDOWN:
+		return &icon_countdown_quick;
 	default:
 		return &icon_wifi;
 	}
@@ -1732,6 +1742,7 @@ static void refresh_audio_buttons(void) {
 	circle_button_set_on(always_on_btn, power_screen_always_on());
 	circle_button_set_on(shuffle_songs_btn, device_state_shuffle_inside());
 	circle_button_set_on(shuffle_albums_btn, device_state_shuffle_albums());
+	circle_button_set_on(countdown_btn, countdown_active());
 }
 
 // After a button has switched something: the circles repaint, and the page
@@ -2004,8 +2015,17 @@ static lv_obj_t *sleep_slider;
 static lv_obj_t *sleep_value;
 static sleeptimer_kind_t sleep_kind;
 
+// R1 fork 1.4.2: the countdown's button holds up the same card, for the length
+// its tap starts: 5 minutes to an hour in steps of 5.
+#define COUNTDOWN_STEP_MIN 5
+#define COUNTDOWN_MAX_STEPS 12
+#define SLEEP_KIND_COUNTDOWN ((intptr_t)-1)
+static bool overlay_countdown;
+
+static int overlay_step_min(void) { return overlay_countdown ? COUNTDOWN_STEP_MIN : SLEEP_STEP_MIN; }
+
 static void sleep_value_show(void) {
-	int minutes = (int)lv_slider_get_value(sleep_slider) * SLEEP_STEP_MIN;
+	int minutes = (int)lv_slider_get_value(sleep_slider) * overlay_step_min();
 	int h = minutes / 60, m = minutes % 60;
 	if (h && m) {
 		lv_label_set_text_fmt(sleep_value, "%d h %02d min", h, m);
@@ -2036,7 +2056,13 @@ static void sleep_ok_cb(lv_event_t *e) {
 	if (!sleep_slider) {
 		return;
 	}
-	int minutes = (int)lv_slider_get_value(sleep_slider) * SLEEP_STEP_MIN;
+	int minutes = (int)lv_slider_get_value(sleep_slider) * overlay_step_min();
+	if (overlay_countdown) {
+		// Kept as the length a tap starts; nothing starts now.
+		clockapps_set_default_minutes(minutes);
+		sleep_overlay_close();
+		return;
+	}
 	sleeptimer_set_minutes(sleep_kind, minutes);
 	sleeptimer_set_enabled(sleep_kind, true);
 	sleep_overlay_close();
@@ -2078,7 +2104,9 @@ static void sleep_page_cb(lv_event_t *e) {
 	if (sleep_overlay) {
 		return; // already up
 	}
-	sleep_kind = (sleeptimer_kind_t)(intptr_t)lv_event_get_user_data(e);
+	intptr_t which = (intptr_t)lv_event_get_user_data(e);
+	overlay_countdown = which == SLEEP_KIND_COUNTDOWN;
+	sleep_kind = overlay_countdown ? SLEEPTIMER_MUSIC : (sleeptimer_kind_t)which;
 
 	sleep_overlay = lv_obj_create(lv_layer_top());
 	lv_obj_remove_style_all(sleep_overlay);
@@ -2103,7 +2131,8 @@ static void sleep_page_cb(lv_event_t *e) {
 	lv_obj_t *title = lv_label_create(card);
 	lv_obj_add_style(title, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(title, &font_ui_22, 0);
-	lv_label_set_text(title, tr(button_tag[sleep_kind == SLEEPTIMER_MUSIC		  ? QP_BTN_SLEEP_MUSIC
+	lv_label_set_text(title, overlay_countdown ? tr("quickpanel_countdown_length")
+						   : tr(button_tag[sleep_kind == SLEEPTIMER_MUSIC		  ? QP_BTN_SLEEP_MUSIC
 											   : sleep_kind == SLEEPTIMER_AUDIOBOOK ? QP_BTN_SLEEP_AUDIOBOOK
 																					: QP_BTN_SLEEP_PODCAST]));
 
@@ -2114,7 +2143,11 @@ static void sleep_page_cb(lv_event_t *e) {
 	sleep_slider = lv_slider_create(card);
 	lv_obj_set_width(sleep_slider, lv_pct(90));
 	lv_obj_set_height(sleep_slider, 10);
-	lv_slider_set_range(sleep_slider, SLEEP_MIN_STEPS, SLEEP_MAX_STEPS);
+	if (overlay_countdown) {
+		lv_slider_set_range(sleep_slider, 1, COUNTDOWN_MAX_STEPS);
+	} else {
+		lv_slider_set_range(sleep_slider, SLEEP_MIN_STEPS, SLEEP_MAX_STEPS);
+	}
 	lv_obj_set_style_radius(sleep_slider, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 	lv_obj_set_style_bg_color(sleep_slider, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(sleep_slider, LV_OPA_40, LV_PART_MAIN);
@@ -2125,8 +2158,13 @@ static void sleep_page_cb(lv_event_t *e) {
 	theme_apply_slider_knob(sleep_slider);
 	lv_obj_set_style_pad_all(sleep_slider, 12, LV_PART_KNOB);
 	lv_obj_set_ext_click_area(sleep_slider, 24);
-	int steps = (sleeptimer_minutes(sleep_kind) + SLEEP_STEP_MIN / 2) / SLEEP_STEP_MIN;
-	steps = steps < SLEEP_MIN_STEPS ? SLEEP_MIN_STEPS : steps > SLEEP_MAX_STEPS ? SLEEP_MAX_STEPS : steps;
+	int steps;
+	if (overlay_countdown) {
+		steps = clockapps_default_minutes() / COUNTDOWN_STEP_MIN;
+	} else {
+		steps = (sleeptimer_minutes(sleep_kind) + SLEEP_STEP_MIN / 2) / SLEEP_STEP_MIN;
+		steps = steps < SLEEP_MIN_STEPS ? SLEEP_MIN_STEPS : steps > SLEEP_MAX_STEPS ? SLEEP_MAX_STEPS : steps;
+	}
 	lv_slider_set_value(sleep_slider, steps, LV_ANIM_OFF);
 	lv_obj_add_event_cb(sleep_slider, sleep_slider_cb, LV_EVENT_VALUE_CHANGED, NULL);
 	sleep_value_show();
@@ -2142,6 +2180,26 @@ static void sleep_page_cb(lv_event_t *e) {
 	sleep_button(row, "ok", sleep_ok_cb, true);
 
 	lv_obj_move_foreground(sleep_overlay);
+}
+
+// R1 fork 1.4.2: a tap starts a countdown of the length chosen on a hold, or
+// ends the one that is running.
+static void countdown_clicked_cb(lv_event_t *e) {
+	(void)e;
+	if (long_press_consumed) {
+		long_press_consumed = false;
+		return;
+	}
+	if (countdown_active()) {
+		countdown_reset();
+		toast_plain("quickpanel_countdown_stopped");
+	} else {
+		clockapps_quick_start();
+		char text[96];
+		snprintf(text, sizeof(text), tr("quickpanel_countdown_started"), clockapps_default_minutes());
+		toast_plain(text);
+	}
+	toggled();
 }
 
 // DLNA, the third of the same family: a phone pushes music at the player over
@@ -2562,6 +2620,10 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(shuffle_songs_btn, shuffle_songs_clicked_cb, LV_EVENT_CLICKED, NULL);
 	shuffle_albums_btn = make_circle_button(row, &icon_album);
 	lv_obj_add_event_cb(shuffle_albums_btn, shuffle_albums_clicked_cb, LV_EVENT_CLICKED, NULL);
+	// R1 fork 1.4.2: the countdown. A hold chooses the length a tap starts.
+	countdown_btn = make_circle_button(row, &icon_countdown_quick);
+	lv_obj_add_event_cb(countdown_btn, countdown_clicked_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_add_event_cb(countdown_btn, sleep_page_cb, LV_EVENT_LONG_PRESSED, (void *)SLEEP_KIND_COUNTDOWN);
 	lv_obj_t *r1_tiles[] = {always_on_btn, shuffle_songs_btn, shuffle_albums_btn};
 	for (size_t i = 0; i < sizeof(r1_tiles) / sizeof(r1_tiles[0]); i++) {
 		lv_obj_t *glyph = lv_obj_get_child(r1_tiles[i], 0);

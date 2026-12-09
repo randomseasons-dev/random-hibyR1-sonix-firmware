@@ -52,6 +52,14 @@ static pthread_t thread;
 static bool live;			// a thread exists and has not been joined
 static volatile bool done;	// it has returned
 static volatile bool stop_flag;
+// R1 fork 1.4.2: the countdown's alarm runs on the same thread and output:
+// four short high beeps, a pause, again -- with the tempo and the bar left as
+// the user set them.
+static volatile bool alarm_mode;
+#define ALARM_HZ 2093.0
+#define ALARM_STEP_FRAMES (RATE / 8) // a beep or a gap every 125 ms
+#define ALARM_BEEPS 4
+#define ALARM_CYCLE 8
 
 static int16_t click_strong[CLICK_FRAMES];
 static int16_t click_weak[CLICK_FRAMES];
@@ -130,8 +138,8 @@ static void *clicker_main(void *unused) {
 			break;
 		}
 		pthread_mutex_lock(&lock);
-		double interval = (double)RATE * 60.0 / bpm_now;
-		int beats = beats_now;
+		double interval = alarm_mode ? (double)ALARM_STEP_FRAMES : (double)RATE * 60.0 / bpm_now;
+		int beats = alarm_mode ? ALARM_CYCLE : beats_now;
 		bool restart = bar_restart;
 		bar_restart = false;
 		pthread_mutex_unlock(&lock);
@@ -150,7 +158,11 @@ static void *clicker_main(void *unused) {
 				last_beat = any && at - (last_beat + interval) < 1.0 ? last_beat + interval : at;
 				any = true;
 				int beat = bar_pos % beats;
-				click = beats > 1 && beat == 0 ? click_strong : click_weak;
+				if (alarm_mode) {
+					click = beat < ALARM_BEEPS ? click_strong : NULL;
+				} else {
+					click = beats > 1 && beat == 0 ? click_strong : click_weak;
+				}
 				click_at = 0;
 				if (found_count < (int)(sizeof(found) / sizeof(found[0]))) {
 					found[found_count] = (mark_t){0, (uint32_t)(interval * 1e6 / RATE), count, beat};
@@ -201,15 +213,43 @@ static void *clicker_main(void *unused) {
 	return NULL;
 }
 
+static bool start_thread(void);
+
 bool metronome_start(void) {
 	if (live && !done) {
 		return false;
 	}
 	metronome_stop();
 
+	alarm_mode = false;
 	synth_click(click_strong, STRONG_HZ, 0.80, 14.0);
 	synth_click(click_weak, WEAK_HZ, 0.55, 10.0);
+	if (!start_thread()) {
+		return false;
+	}
+	printf("metronome: started at %d bpm, %d beats in a bar\n", metronome_bpm(), metronome_beats());
+	return true;
+}
 
+bool metronome_alarm_start(void) {
+	if (live && !done) {
+		return false;
+	}
+	metronome_stop();
+
+	alarm_mode = true;
+	synth_click(click_strong, ALARM_HZ, 0.70, 40.0);
+	if (!start_thread()) {
+		alarm_mode = false;
+		return false;
+	}
+	printf("metronome: alarm sounding\n");
+	return true;
+}
+
+bool metronome_alarm_sounding(void) { return alarm_mode && live && !done; }
+
+static bool start_thread(void) {
 	pthread_mutex_lock(&lock);
 	marks_count = 0;
 	marks_head = 0;
@@ -223,7 +263,6 @@ bool metronome_start(void) {
 		return false;
 	}
 	live = true;
-	printf("metronome: started at %d bpm, %d beats in a bar\n", metronome_bpm(), metronome_beats());
 	return true;
 }
 

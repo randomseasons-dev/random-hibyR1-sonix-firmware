@@ -7,6 +7,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/bootlogopage.h"
+#include "src/gui/settings/hometiles.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -26,6 +27,12 @@ static lv_obj_t *battery_percent_toggle;
 static lv_obj_t *statusbar_always_toggle;
 static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
+static lv_obj_t *btn_palette[THEME_PALETTE_COUNT]; // R1 fork 1.4.2: colour themes
+
+static const char *const PALETTE_TAGS[THEME_PALETTE_COUNT] = {
+	"appearance_palette_standard", "appearance_palette_oled", "appearance_palette_midnight",
+	"appearance_palette_forest",	  "appearance_palette_sepia",
+};
 // The status bar draws the battery either way; this setting is only about the
 // number beside it, and is on by default.
 static void battery_percent_cb(lv_event_t *e) {
@@ -79,17 +86,72 @@ static void text_size_cb(lv_event_t *e) {
 
 // Paints the pair: the active choice is the filled accent button, the other a
 // quiet neutral, like libadwaita's suggested-action beside a regular button.
+static void refresh_palette_buttons(void);
+
 static void refresh_buttons(void) {
 	bool dark = theme_is_dark();
 
 	lv_obj_t *on = dark ? btn_dark : btn_light;
 	lv_obj_t *off = dark ? btn_light : btn_dark;
 
-	lv_obj_set_style_bg_color(on, theme()->accent, 0);
-	lv_obj_set_style_text_color(lv_obj_get_child(on, 0), lv_color_white(), 0);
+	// R1 fork 1.4.2: with a colour theme chosen, neither of the pair is.
+	bool standard = theme_get_palette() == THEME_PALETTE_STANDARD;
+	lv_obj_set_style_bg_color(on, standard ? theme()->accent : theme()->surface_pressed, 0);
+	lv_obj_set_style_text_color(lv_obj_get_child(on, 0), standard ? lv_color_white() : theme()->text_primary, 0);
 
 	lv_obj_set_style_bg_color(off, theme()->surface_pressed, 0);
 	lv_obj_set_style_text_color(lv_obj_get_child(off, 0), theme()->text_primary, 0);
+	refresh_palette_buttons();
+}
+
+// The chosen theme is the accent pill; each carries a dot of its page colour.
+static void refresh_palette_buttons(void) {
+	int active_palette = theme_get_palette();
+	for (int i = 0; i < THEME_PALETTE_COUNT; i++) {
+		if (!btn_palette[i]) {
+			continue;
+		}
+		bool on = i == active_palette;
+		lv_obj_set_style_bg_color(btn_palette[i], on ? theme()->accent : theme()->surface_pressed, 0);
+		lv_obj_t *dot = lv_obj_get_child(btn_palette[i], 0);
+		lv_obj_t *label = lv_obj_get_child(btn_palette[i], 1);
+		lv_obj_set_style_bg_color(dot, theme_palette_swatch(i), 0);
+		lv_obj_set_style_text_color(label, on ? lv_color_white() : theme()->text_primary, 0);
+	}
+}
+
+static void palette_pick_cb(lv_event_t *e) {
+	theme_set_palette((int)(intptr_t)lv_event_get_user_data(e));
+	refresh_buttons();
+}
+
+static lv_obj_t *make_palette_choice(lv_obj_t *parent, int index) {
+	lv_obj_t *btn = lv_btn_create(parent);
+	lv_obj_set_size(btn, LV_SIZE_CONTENT, 64);
+	lv_obj_set_style_pad_left(btn, 12, 0);
+	lv_obj_set_style_pad_right(btn, 20, 0);
+	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_shadow_width(btn, 0, 0);
+	lv_obj_set_style_border_width(btn, 0, 0);
+	lv_obj_set_flex_flow(btn, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_column(btn, 10, 0);
+	lv_obj_add_event_cb(btn, palette_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+
+	lv_obj_t *dot = lv_obj_create(btn);
+	lv_obj_remove_style_all(dot);
+	lv_obj_set_size(dot, 32, 32);
+	lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+	lv_obj_set_style_border_width(dot, 2, 0);
+	lv_obj_set_style_border_color(dot, lv_color_make(128, 128, 128), 0);
+	lv_obj_set_style_border_opa(dot, LV_OPA_60, 0);
+	lv_obj_set_clickable(dot, false);
+
+	lv_obj_t *label = lv_label_create(btn);
+	lv_label_set_text(label, tr(PALETTE_TAGS[index]));
+	lv_obj_set_style_text_font(label, &font_ui_24, 0);
+	return btn;
 }
 
 // The active circle wears a ring in the text colour; the rest sit flat.
@@ -227,6 +289,25 @@ void appearance_init(gui_config_t *cfg) {
 	btn_dark = make_choice(row, "appearance_dark", true);
 	btn_light = make_choice(row, "appearance_light", false);
 
+	// R1 fork 1.4.2: the colour themes, under the pair, in the same card.
+	lv_obj_t *palette_name = lv_label_create(card);
+	lv_label_set_text(palette_name, tr("appearance_palette"));
+	lv_obj_add_style(palette_name, &theme_style_text, 0);
+	lv_obj_set_style_text_font(palette_name, &font_ui_24, 0);
+
+	lv_obj_t *palette_row = lv_obj_create(card);
+	lv_obj_set_size(palette_row, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(palette_row, 0, 0);
+	lv_obj_set_style_border_width(palette_row, 0, 0);
+	lv_obj_set_style_pad_all(palette_row, 0, 0);
+	lv_obj_set_style_pad_gap(palette_row, 10, 0);
+	lv_obj_set_scrollable(palette_row, false);
+	lv_obj_set_flex_flow(palette_row, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(palette_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+	for (int i = 0; i < THEME_PALETTE_COUNT; i++) {
+		btn_palette[i] = make_palette_choice(palette_row, i);
+	}
+
 	// A second card: where the clock sits in the status bar.
 	lv_obj_t *clock_card = lv_obj_create(container);
 	lv_obj_set_width(clock_card, lv_pct(100));
@@ -316,6 +397,10 @@ void appearance_init(gui_config_t *cfg) {
 	// The picture shown while the player boots, which follows the theme and
 	// the accent unless one of the user's own is chosen.
 	settingsrow_add(container, "bootlogo", NULL, switch_screen_cb, bootlogopage_screen);
+
+	// R1 fork 1.4.2: which tiles the home page carries, and in what order.
+	hometiles_init(cfg);
+	settingsrow_add(container, "hometiles_title", NULL, switch_screen_cb, hometiles_screen);
 
 	// How big the small text on every page is: the secondary lines, notes,
 	// clocks and counters. See fonts.c for which sizes grow and by how much.

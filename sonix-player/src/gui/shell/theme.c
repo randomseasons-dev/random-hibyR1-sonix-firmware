@@ -50,6 +50,58 @@ static theme_palette_t palette_light = {
 	.dark = false,
 };
 
+// R1 fork 1.4.2: whole colour themes besides the standard pair. Only the
+// neutrals change -- backgrounds, cards, the status bar, the text; the accent
+// stays the user's. Plain colours, no pictures: drawing one costs exactly what
+// drawing the standard theme costs.
+static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
+	[THEME_PALETTE_OLED] =
+		{
+			.screen_bg = LV_COLOR_MAKE(0, 0, 0),
+			.surface = LV_COLOR_MAKE(22, 22, 22),
+			.surface_pressed = LV_COLOR_MAKE(42, 42, 42),
+			.panel = LV_COLOR_MAKE(0, 0, 0),
+			.cover_bg = LV_COLOR_MAKE(14, 14, 14),
+			.text_primary = LV_COLOR_MAKE(255, 255, 255),
+			.text_secondary = LV_COLOR_MAKE(150, 150, 150),
+			.dark = true,
+		},
+	[THEME_PALETTE_MIDNIGHT] =
+		{
+			.screen_bg = LV_COLOR_MAKE(16, 22, 38),
+			.surface = LV_COLOR_MAKE(28, 37, 60),
+			.surface_pressed = LV_COLOR_MAKE(43, 54, 84),
+			.panel = LV_COLOR_MAKE(12, 17, 30),
+			.cover_bg = LV_COLOR_MAKE(20, 27, 46),
+			.text_primary = LV_COLOR_MAKE(236, 241, 255),
+			.text_secondary = LV_COLOR_MAKE(146, 157, 188),
+			.dark = true,
+		},
+	[THEME_PALETTE_FOREST] =
+		{
+			.screen_bg = LV_COLOR_MAKE(21, 31, 25),
+			.surface = LV_COLOR_MAKE(32, 46, 37),
+			.surface_pressed = LV_COLOR_MAKE(47, 65, 53),
+			.panel = LV_COLOR_MAKE(16, 24, 19),
+			.cover_bg = LV_COLOR_MAKE(26, 38, 30),
+			.text_primary = LV_COLOR_MAKE(236, 245, 238),
+			.text_secondary = LV_COLOR_MAKE(150, 171, 156),
+			.dark = true,
+		},
+	[THEME_PALETTE_SEPIA] =
+		{
+			.screen_bg = LV_COLOR_MAKE(238, 227, 207),
+			.surface = LV_COLOR_MAKE(250, 243, 229),
+			.surface_pressed = LV_COLOR_MAKE(225, 210, 184),
+			.panel = LV_COLOR_MAKE(250, 243, 229),
+			.cover_bg = LV_COLOR_MAKE(228, 215, 192),
+			.text_primary = LV_COLOR_MAKE(72, 56, 38),
+			.text_secondary = LV_COLOR_MAKE(128, 107, 82),
+			.dark = false,
+		},
+};
+static int palette_index; // THEME_PALETTE_STANDARD: the dark / light pair
+
 // Whether the dark preset is the chosen one, kept apart from `active` because
 // with the dynamic tint on `active` points at a derived copy rather than at
 // either preset.
@@ -147,6 +199,10 @@ static lv_color_t tint_with(lv_color_t c, lv_color_t accent, float strength) {
 // Points `active` at the chosen preset, or at a tinted copy of it.
 static void rebuild_active(void) {
 	theme_palette_t *base = dark_selected ? &palette_dark : &palette_light;
+	if (palette_index > THEME_PALETTE_STANDARD && palette_index < THEME_PALETTE_COUNT) {
+		base = &palette_named[palette_index];
+		base->accent = palette_dark.accent;
+	}
 
 	if (!dynamic_tint) {
 		active = base;
@@ -235,6 +291,11 @@ void theme_init(void) {
 
 	dynamic_tint = config_get_bool("ui", "dynamic_tint", false);
 
+	palette_index = (int)config_get_int("ui", "palette", THEME_PALETTE_STANDARD);
+	if (palette_index < 0 || palette_index >= THEME_PALETTE_COUNT) {
+		palette_index = THEME_PALETTE_STANDARD;
+	}
+
 	rebuild_active();
 	apply_palette();
 
@@ -279,10 +340,46 @@ const theme_palette_t *theme(void) { return active; }
 bool theme_is_dark(void) { return active->dark; }
 
 void theme_set_dark(bool dark) {
+	// R1 fork 1.4.2: Dark or Light goes back to the standard pair.
+	if (palette_index != THEME_PALETTE_STANDARD) {
+		palette_index = THEME_PALETTE_STANDARD;
+		config_set_int("ui", "palette", palette_index);
+		dark_selected = !dark; // flipped back below
+		theme_toggle();
+		return;
+	}
 	if (active->dark == dark) {
 		return;
 	}
 	theme_toggle();
+}
+
+int theme_get_palette(void) { return palette_index; }
+
+void theme_set_palette(int index) {
+	if (index < 0 || index >= THEME_PALETTE_COUNT) {
+		index = THEME_PALETTE_STANDARD;
+	}
+	if (index == palette_index) {
+		return;
+	}
+	palette_index = index;
+	rebuild_active();
+	apply_palette();
+
+	config_set_int("ui", "palette", index);
+	config_save();
+
+	bootlogo_follow(active->dark, accent_index);
+
+	refresh_all();
+}
+
+lv_color_t theme_palette_swatch(int index) {
+	if (index > THEME_PALETTE_STANDARD && index < THEME_PALETTE_COUNT) {
+		return palette_named[index].screen_bg;
+	}
+	return dark_selected ? palette_dark.screen_bg : palette_light.screen_bg;
 }
 
 // Which palette the pages on screen were last walked for.
@@ -375,6 +472,13 @@ static void refresh_all(void) {
 }
 
 void theme_toggle(void) {
+	if (palette_index != THEME_PALETTE_STANDARD) {
+		// From a named theme, the toggle lands on the standard one of the
+		// other brightness.
+		dark_selected = active->dark;
+		palette_index = THEME_PALETTE_STANDARD;
+		config_set_int("ui", "palette", palette_index);
+	}
 	dark_selected = !dark_selected;
 	rebuild_active();
 	apply_palette();

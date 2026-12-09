@@ -117,6 +117,14 @@ void led_set_enabled(bool enabled);
 // polls as the rest, so the switch-off lands within a few seconds.
 void led_set_idle_off(bool enabled);
 
+// R1 fork 1.4.2: the blue LED's lit level, 10 to 50 (the stock player's own
+// level is the top). Applied at once when it is lit.
+void led_set_brightness(int level);
+
+// R1 fork 1.4.2: the countdown's alarm. While on, the blue LED blinks whatever
+// else is going on.
+void led_set_alarm(bool active);
+
 // Screen state, fed by power.c: the standby option only ever darkens the LED
 // while the screen is off. Waking restarts the idle window.
 void led_set_standby(bool standby);

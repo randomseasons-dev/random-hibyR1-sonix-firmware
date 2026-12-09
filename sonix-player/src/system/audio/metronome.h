@@ -27,6 +27,12 @@ void metronome_stop(void);
 
 bool metronome_running(void);
 
+// R1 fork 1.4.2: the countdown's alarm, on the same output: short high beeps in
+// fours until metronome_stop(). Like the clicks it does not start over music
+// that is playing. metronome_running() is true while it sounds.
+bool metronome_alarm_start(void);
+bool metronome_alarm_sounding(void);
+
 // Any thread. Clamped to the ranges above.
 void metronome_set_bpm(int bpm);
 int metronome_bpm(void);

@@ -12,7 +12,13 @@
 // player writes 50 for every lit state and 0 for off. R1 fork 1.4.6: 30, a
 // dimmer light inside the same 0..100 range the stock player uses.
 #define BLUE_BRIGHTNESS_NODE "/sys/class/leds/blue/brightness"
-#define BLUE_ON "30"
+// R1 fork 1.4.2: the lit level is the user's choice (Settings > Power > LED
+// brightness), 10 to 50 in steps of 10 -- never above the stock player's 50.
+// 30 until the setting is read.
+#define BLUE_LEVEL_MIN 10
+#define BLUE_LEVEL_MAX 50
+static char blue_on[8] = "30";
+#define BLUE_ON blue_on
 
 // R1 fork 1.4.5: the blue LED blinks while music is playing and stays steady
 // otherwise. The kernel's own "timer" trigger does the blinking when the
@@ -23,7 +29,10 @@
 #define BLUE_TRIGGER_NODE "/sys/class/leds/blue/trigger"
 #define BLUE_DELAY_ON_NODE "/sys/class/leds/blue/delay_on"
 #define BLUE_DELAY_OFF_NODE "/sys/class/leds/blue/delay_off"
-#define BLINK_HALF_MS 500
+// R1 fork 1.4.2: a little quicker than the 500 ms it was. The poll blink rides
+// a 250 ms timer, so there it comes out at 500 all the same.
+#define BLINK_HALF_MS 350
+#define BLINK_HALF_TEXT "350"
 
 // Pattern numbers, as registered by leds_sgm31324_add.sh and used by the
 // stock binary (FUN_0047ce00's logical->pattern table). See led.h for the
@@ -81,6 +90,7 @@ static bool s_dac_active;	 // DAC mode is on: the gadget is up
 static bool s_dac_streaming; // ...and the computer is actually sending audio
 static bool s_music_elsewhere; // R1 fork 1.4.5: radio, Bluetooth receiver or AirPlay sound arriving
 static int s_dac_rate;
+static bool s_alarm; // R1 fork 1.4.2: the countdown's alarm is up
 
 static bool s_led_enabled = true; // the LED master switch
 static bool s_idle_off_enabled;
@@ -161,8 +171,8 @@ static void set_blue(int mode, const char *why) {
 		if (mode == BLUE_BLINK) {
 			if (have_blue_timer) {
 				write_str(BLUE_TRIGGER_NODE, "timer");
-				write_str(BLUE_DELAY_ON_NODE, "500");
-				write_str(BLUE_DELAY_OFF_NODE, "500");
+				write_str(BLUE_DELAY_ON_NODE, BLINK_HALF_TEXT);
+				write_str(BLUE_DELAY_OFF_NODE, BLINK_HALF_TEXT);
 				// R1 fork 1.4.6: the blink's lit level is the brightness, written
 				// again so it is 30 rather than the maximum. Some kernels stop a
 				// blink on a brightness write: the trigger is read back, and if
@@ -190,6 +200,32 @@ static void set_blue(int mode, const char *why) {
 	fprintf(stderr, "led: blue %s (%s)\n",
 			mode == BLUE_OFF ? "off" : mode == BLUE_STEADY ? "steady" : have_blue_timer ? "blink, kernel" : "blink, poll",
 			why);
+}
+
+void led_set_brightness(int level) {
+	if (level < BLUE_LEVEL_MIN) {
+		level = BLUE_LEVEL_MIN;
+	}
+	if (level > BLUE_LEVEL_MAX) {
+		level = BLUE_LEVEL_MAX;
+	}
+	char text[8];
+	snprintf(text, sizeof(text), "%d", level);
+	if (strcmp(text, blue_on) == 0) {
+		return;
+	}
+	snprintf(blue_on, sizeof(blue_on), "%s", text);
+	if (!have_blue_node || blue_mode == BLUE_OFF || blue_mode < 0) {
+		return; // the next time it is lit, it is lit at this level
+	}
+	// Lit now: put the same state on again at the new level. A kernel blink is
+	// taken off first, the way set_blue() leaves one.
+	int mode = blue_mode;
+	if (mode == BLUE_BLINK && have_blue_timer) {
+		write_str(BLUE_TRIGGER_NODE, "none");
+	}
+	blue_mode = -1;
+	set_blue(mode, "brightness changed");
 }
 
 void led_tick(void) {
@@ -271,6 +307,12 @@ static void apply(void) {
 	bool music = (s_playing && s_rate > 0) || (s_dac_streaming && s_dac_rate > 0) || s_music_elsewhere;
 
 	int pattern;
+	// R1 fork 1.4.2: time is up -- blue, blinking, whatever else is going on
+	// and whatever the LED switch says, until the alarm is dismissed.
+	if (s_alarm && have_blue_node) {
+		set_pattern(PATTERN_IDLE_AQUA, true, "countdown alarm");
+		return;
+	}
 	if (!s_led_enabled) {
 		// The master switch is off: the LED stays dark, except that a charge
 		// in progress still shows -- a device that looks dead while it is
@@ -422,6 +464,14 @@ void led_set_dac(bool active, bool streaming, int sample_rate) {
 	s_dac_active = active;
 	s_dac_streaming = streaming;
 	s_dac_rate = sample_rate;
+	apply();
+}
+
+void led_set_alarm(bool active) {
+	if (active == s_alarm) {
+		return;
+	}
+	s_alarm = active;
 	apply();
 }
 

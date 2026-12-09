@@ -71,6 +71,7 @@ typedef enum {
 	QP_BTN_ALWAYS_ON,
 	QP_BTN_SHUFFLE_SONGS,
 	QP_BTN_SHUFFLE_ALBUMS,
+	QP_BTN_COUNTDOWN, // R1 fork 1.4.2
 	QP_BTN_COUNT,
 	QP_BTN_NONE = QP_BTN_COUNT, // an empty place in the grid
 } quickpanel_button_t;

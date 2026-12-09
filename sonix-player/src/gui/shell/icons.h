@@ -269,4 +269,19 @@ extern const lv_image_dsc_t icon_podcast_badge;
 extern const lv_image_dsc_t icon_bluetooth_status_send;
 extern const lv_image_dsc_t icon_bluetooth_status_receive;
 
+// R1 fork 1.4.2 (2026-12-09): countdown, stopwatch, music stats, and 128 px home
+// versions of the More tiles for the arranged home page.
+extern const lv_image_dsc_t icon_menu_countdown;
+extern const lv_image_dsc_t icon_menu_stopwatch;
+extern const lv_image_dsc_t icon_menu_stats;
+extern const lv_image_dsc_t icon_menu_countdown_home;
+extern const lv_image_dsc_t icon_menu_stopwatch_home;
+extern const lv_image_dsc_t icon_menu_stats_home;
+extern const lv_image_dsc_t icon_menu_gearboy_home;
+extern const lv_image_dsc_t icon_menu_books_home;
+extern const lv_image_dsc_t icon_menu_file_explorer_home;
+extern const lv_image_dsc_t icon_menu_flappy_bird_home;
+extern const lv_image_dsc_t icon_menu_metronome_home;
+extern const lv_image_dsc_t icon_countdown_quick;
+
 #endif // ICONS_H

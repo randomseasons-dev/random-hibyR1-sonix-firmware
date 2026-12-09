@@ -10,6 +10,7 @@
 #include "lvgl/lvgl.h"
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/apps/clockapps.h"
 #include "src/gui/shell/clocklabel.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/nowplaying/player.h"
@@ -22,6 +23,7 @@
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/device/clock.h"
 #include "src/system/core/config.h"
+#include "src/system/core/countdown.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/device/led.h"
@@ -104,6 +106,12 @@ static lv_timer_t *library_timer; // takes the check glyph away
 static lv_obj_t *sonixlink_icon; // shown while a phone is driving the player
 static void refresh_play_icon(const device_state_t *state);
 static void refresh_sonixlink_icon(void);
+// R1 fork 1.4.2: a small ring while a countdown runs or is paused -- what is
+// left of it, with a dot in the middle that blinks once a second while it
+// counts. A tap on it opens the countdown.
+static lv_obj_t *countdown_ring;
+static lv_obj_t *countdown_dot;
+#define COUNTDOWN_RING 24
 static lv_obj_t *clock_label;
 static lv_obj_t *bt_icon;   // bluetooth, leftmost of the right-hand group
 static lv_obj_t *wifi_icon; // wifi, between bluetooth and the charge percentage
@@ -607,10 +615,65 @@ static void refresh_play_icon(const device_state_t *state) {
 // The things noticed with the hands, on their own fast timer: what is in the
 // jacks, what is on the USB-C port, and whether the charger is in. Everything
 // here returns at once when nothing has changed.
+// Only touches the ring when what it shows has changed: the fraction moves in
+// steps of 1%, the dot once a second.
+static void refresh_countdown_ring(void) {
+	static int shown_value = -1;
+	static int shown_dot = -1;
+	if (!countdown_ring) {
+		return;
+	}
+	bool active = countdown_active();
+	if (!active) {
+		if (shown_value != -1) {
+			shown_value = -1;
+			shown_dot = -1;
+			lv_obj_set_hidden(countdown_ring, true);
+		}
+		return;
+	}
+	if (shown_value == -1) {
+		lv_obj_set_style_arc_color(countdown_ring, theme()->text_secondary, LV_PART_MAIN);
+		lv_obj_set_style_arc_color(countdown_ring, theme()->text_primary, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(countdown_dot, theme()->text_primary, 0);
+		lv_obj_set_hidden(countdown_ring, false);
+	}
+	int64_t total = countdown_total_ms();
+	int64_t left = countdown_remaining_ms();
+	int value = total > 0 ? (int)((left * 100 + total - 1) / total) : 0;
+	if (value != shown_value) {
+		shown_value = value;
+		lv_arc_set_value(countdown_ring, value);
+	}
+	// Paused: the dot stays lit and the ring dims.
+	int dot = countdown_paused() ? 2 : (int)((left / 1000) & 1);
+	if (dot != shown_dot) {
+		shown_dot = dot;
+		lv_obj_set_hidden(countdown_dot, dot == 0);
+		lv_obj_set_style_arc_opa(countdown_ring, dot == 2 ? LV_OPA_50 : LV_OPA_COVER, LV_PART_INDICATOR);
+	}
+}
+
+// A release that did not pull the panel: a tap. True when it landed on the
+// countdown ring (with a margin, it is small).
+static bool tap_on_countdown(lv_point_t p) {
+	if (!countdown_ring || lv_obj_has_flag(countdown_ring, LV_OBJ_FLAG_HIDDEN)) {
+		return false;
+	}
+	lv_area_t a;
+	lv_obj_get_coords(countdown_ring, &a);
+	const int margin = 18;
+	return p.x >= a.x1 - margin && p.x <= a.x2 + margin && p.y >= a.y1 - margin && p.y <= a.y2 + margin;
+}
+
 static void jack_timer_cb(lv_timer_t *timer) {
 	(void)timer;
 
 	led_tick(); // R1 fork 1.4.5: the software LED blink, when it is needed
+
+	// R1 fork 1.4.2: the countdown's alarm, and its ring.
+	clockapps_tick();
+	refresh_countdown_ring();
 
 	refresh_headphone_icon();
 
@@ -850,6 +913,8 @@ static void topbar_drag_cb(lv_event_t *e) {
 		// far below where it landed.
 		if (dy >= FLICK_OPEN_PX) {
 			quickpanel_open();
+		} else if (code == LV_EVENT_RELEASED && dy < 8 && dy > -8 && tap_on_countdown(p)) {
+			clockapps_open_countdown();
 		}
 	}
 }
@@ -957,6 +1022,29 @@ void topbar_init(gui_config_t *cfg) {
 	lv_image_set_src(sonixlink_icon, &icon_sonixlink_status);
 	lv_obj_add_style(sonixlink_icon, &theme_style_icon, 0);
 	lv_obj_set_hidden(sonixlink_icon, true);
+
+	// R1 fork 1.4.2: the countdown's ring, last of the group.
+	countdown_ring = lv_arc_create(container_left);
+	lv_obj_set_size(countdown_ring, COUNTDOWN_RING, COUNTDOWN_RING);
+	lv_arc_set_rotation(countdown_ring, 270);
+	lv_arc_set_bg_angles(countdown_ring, 0, 360);
+	lv_arc_set_range(countdown_ring, 0, 100);
+	lv_arc_set_value(countdown_ring, 100);
+	lv_obj_remove_style(countdown_ring, NULL, LV_PART_KNOB);
+	lv_obj_set_clickable(countdown_ring, false);
+	lv_obj_set_style_pad_all(countdown_ring, 0, 0);
+	lv_obj_set_style_arc_width(countdown_ring, 3, LV_PART_MAIN);
+	lv_obj_set_style_arc_width(countdown_ring, 3, LV_PART_INDICATOR);
+	lv_obj_set_style_arc_opa(countdown_ring, LV_OPA_40, LV_PART_MAIN);
+	lv_obj_set_style_arc_rounded(countdown_ring, true, LV_PART_INDICATOR);
+	countdown_dot = lv_obj_create(countdown_ring);
+	lv_obj_remove_style_all(countdown_dot);
+	lv_obj_set_size(countdown_dot, 8, 8);
+	lv_obj_set_style_radius(countdown_dot, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_bg_opa(countdown_dot, LV_OPA_COVER, 0);
+	lv_obj_set_clickable(countdown_dot, false);
+	lv_obj_center(countdown_dot);
+	lv_obj_set_hidden(countdown_ring, true);
 
 	// The right-hand group: radios, charge percentage and battery, packed to the
 	// right edge.

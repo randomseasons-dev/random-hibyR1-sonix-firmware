@@ -786,4 +786,22 @@ int library_queue_load_extra(char ***paths_out, int **slots_out);
 int library_queue_load(char ***paths_out, int *index_out, bool *custom_out);
 void library_queue_free(char **paths, int count);
 
+// R1 fork 1.4.2: Music stats, read from the play counts. The most played
+// artists, genres, albums or formats, plays summed, most first; and the totals:
+// plays, tracks ever played, and time listened (plays x length, in seconds).
+typedef enum {
+	LIBRARY_STAT_ARTIST,
+	LIBRARY_STAT_GENRE,
+	LIBRARY_STAT_ALBUM,
+	LIBRARY_STAT_FORMAT,
+} library_stat_t;
+
+typedef struct {
+	char name[128];
+	long plays;
+} library_stat_row_t;
+
+int library_stats_top(library_stat_t kind, library_stat_row_t *out, int max);
+bool library_stats_totals(long *plays, long *tracks, long *seconds);
+
 #endif /* LIBRARY_H */

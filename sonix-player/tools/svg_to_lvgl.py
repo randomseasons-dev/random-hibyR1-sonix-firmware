@@ -446,6 +446,21 @@ COLOR_ICONS = [
     ("ebook.png", "menu_books", SECTION_ICON_SIZE),
     ("file-explorer.png", "menu_file_explorer", SECTION_ICON_SIZE),
     ("metronome.png", "menu_metronome", SECTION_ICON_SIZE),
+    # R1 fork 1.4.2: the clock apps and the listening stats, then the More
+    # tiles again at main-menu size for the home page the user arranges.
+    ("countdown.png", "menu_countdown", SECTION_ICON_SIZE),
+    ("stopwatch.png", "menu_stopwatch", SECTION_ICON_SIZE),
+    ("stats.png", "menu_stats", SECTION_ICON_SIZE),
+    ("countdown_home.png", "menu_countdown_home", MAIN_MENU_ICON_SIZE),
+    ("stopwatch_home.png", "menu_stopwatch_home", MAIN_MENU_ICON_SIZE),
+    ("stats_home.png", "menu_stats_home", MAIN_MENU_ICON_SIZE),
+    ("gearboy_home.png", "menu_gearboy_home", MAIN_MENU_ICON_SIZE),
+    ("ebook_home.png", "menu_books_home", MAIN_MENU_ICON_SIZE),
+    ("file-explorer_home.png", "menu_file_explorer_home", MAIN_MENU_ICON_SIZE),
+    ("flappy-bird_home.png", "menu_flappy_bird_home", MAIN_MENU_ICON_SIZE),
+    ("metronome_home.png", "menu_metronome_home", MAIN_MENU_ICON_SIZE),
+    # The control centre's countdown button: a white glyph, recoloured there.
+    ("qp_countdown.png", "countdown_quick", 46),
 
     # The service badges in the player's top right corner, where the radio puts
     # its LIVE mark. They sit over the cover art, so these are the outlined

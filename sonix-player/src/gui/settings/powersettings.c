@@ -41,6 +41,16 @@ static const struct {
 
 static lv_obj_t *auto_off_switch, *auto_off_value, *auto_off_slider, *auto_off_card;
 static lv_obj_t *led_on_switch, *led_off_switch, *led_off_card;
+// R1 fork 1.4.2: the LED's brightness. Shown as 20..100 %, written as 10..50:
+// the top of the scale is the stock player's own level.
+#define LED_LEVELS 5
+static lv_obj_t *led_level_value, *led_level_slider;
+
+static int led_level_index(void) {
+	int level = (int)config_get_int("power", "led_brightness", 30);
+	int index = level / 10 - 1;
+	return index < 0 ? 0 : (index >= LED_LEVELS ? LED_LEVELS - 1 : index);
+}
 static lv_obj_t *key_lock_switch;
 static lv_obj_t *standby_switch, *standby_value, *standby_slider, *standby_card;
 static lv_obj_t *charge_note;
@@ -152,6 +162,7 @@ void powersettings_apply(void) {
 	// on its own regardless.
 	led_set_enabled(config_get_bool("power", "led_on", true));
 	led_set_idle_off(config_get_bool("power", "led_off_standby", true));
+	led_set_brightness((led_level_index() + 1) * 10);
 
 	input_set_key_lock(config_get_bool("power", "lock_keys_screen_off", false));
 }
@@ -189,6 +200,11 @@ static void refresh_labels(void) {
 	} else {
 		lv_obj_add_state(led_off_switch, LV_STATE_DISABLED);
 		lv_obj_set_style_opa(led_off_card, LV_OPA_40, 0);
+	}
+
+	if (led_level_value) {
+		lv_label_set_text_fmt(led_level_value, "%d%%", (led_level_index() + 1) * 20);
+		lv_slider_set_value(led_level_slider, led_level_index(), LV_ANIM_OFF);
 	}
 
 	set_checked(key_lock_switch, config_get_bool("power", "lock_keys_screen_off", false));
@@ -264,6 +280,15 @@ static void led_off_toggled_cb(lv_event_t *e) {
 static void led_on_toggled_cb(lv_event_t *e) {
 	(void)e;
 	config_set_bool("power", "led_on", lv_obj_has_state(led_on_switch, LV_STATE_CHECKED));
+	config_save();
+	powersettings_apply();
+	refresh_labels();
+}
+
+static void led_level_changed_cb(lv_event_t *e) {
+	(void)e;
+	int index = (int)lv_slider_get_value(led_level_slider);
+	config_set_int("power", "led_brightness", (index + 1) * 10);
 	config_save();
 	powersettings_apply();
 	refresh_labels();
@@ -348,6 +373,9 @@ void powersettings_init(gui_config_t *cfg) {
 
 	// The LED master switch, and the standby option that depends on it.
 	settingsrow_toggle(container, "power_led_on", &led_on_switch, led_on_toggled_cb);
+	settingsrow_slider(container, "power_led_brightness", LED_LEVELS, &led_level_value, &led_level_slider,
+					   led_level_changed_cb);
+	lv_slider_set_value(led_level_slider, led_level_index(), LV_ANIM_OFF);
 	led_off_card = settingsrow_toggle(container, "power_led_off_in_standby", &led_off_switch, led_off_toggled_cb);
 	// No "turn Wi-Fi off in standby" entry: parking the radio is automatic, and
 	// wifi_in_use() in power.c knows on its own when not to turn it off --

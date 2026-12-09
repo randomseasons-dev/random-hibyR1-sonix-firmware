@@ -62,6 +62,8 @@
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/bluetooth/btreceiverpage.h"
 #include "src/gui/audio/dacpage.h"
+#include "src/gui/apps/clockapps.h"
+#include "src/gui/apps/musicstats.h"
 #include "src/gui/audio/metronomepage.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/audio/usbdac.h"
@@ -508,6 +510,10 @@ static void key_async_cb(void *user_data) {
 	// that transport is not what the device is doing. Pressing them then does
 	// not do nothing -- it starts a local track underneath whatever is actually
 	// going on, which is worse than nothing.
+	// R1 fork 1.4.2: while the countdown's alarm is up, any key stops it.
+	if (clockapps_key(key)) {
+		return;
+	}
 	if (usbdac_is_active() || wifitransfer_running()) {
 		return;
 	}
@@ -636,6 +642,9 @@ void gui_init(gui_config_t *cfg) {
 	gearboyplay_screen = lv_obj_create(NULL);
 	flappybird_screen = lv_obj_create(NULL);
 	metronomepage_screen = lv_obj_create(NULL);
+	countdownpage_screen = lv_obj_create(NULL);
+	stopwatchpage_screen = lv_obj_create(NULL);
+	musicstats_screen = lv_obj_create(NULL);
 
 	// Persistent topbar that stays above every screen.
 	topbar_init(cfg);
@@ -682,6 +691,8 @@ void gui_init(gui_config_t *cfg) {
 	gearboypage_init(cfg);
 	flappybird_init(cfg);
 	metronomepage_init(cfg);
+	clockapps_init(cfg);
+	musicstats_init(cfg);
 	// before morepage: the books tile opens the shelf, and the shelf opens the
 	// reader.
 	ebookreader_init(cfg);
@@ -762,6 +773,7 @@ void gui_init(gui_config_t *cfg) {
 		btsettings_screen, btaudio_screen,	 airpodspage_screen, airplay_screen,   streaming_screen,
 		radiopage_screen,  radiolist_screen, radiosearch_screen,
 		dlna_screen,	   sonixlink_screen,	 morepage_screen,	  gearboypage_screen, metronomepage_screen,
+		countdownpage_screen, stopwatchpage_screen,
 	};
 	for (size_t i = 0; i < sizeof(back_swipe_screens) / sizeof(back_swipe_screens[0]); i++) {
 		switcher_attach_back_gesture(back_swipe_screens[i]);

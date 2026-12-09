@@ -81,6 +81,23 @@ void theme_set_accent(int index);
 // Picks a specific theme rather than flipping; no-op when already active.
 void theme_set_dark(bool dark);
 
+// R1 fork 1.4.2: whole colour themes. STANDARD is the dark / light pair above;
+// the others are fixed palettes of their own, each dark or light, with the
+// user's accent. Choosing Dark or Light goes back to STANDARD. Kept in
+// [ui] palette.
+enum {
+	THEME_PALETTE_STANDARD = 0,
+	THEME_PALETTE_OLED,
+	THEME_PALETTE_MIDNIGHT,
+	THEME_PALETTE_FOREST,
+	THEME_PALETTE_SEPIA,
+	THEME_PALETTE_COUNT,
+};
+int theme_get_palette(void);
+void theme_set_palette(int index);
+// The page colour of a theme, for its swatch.
+lv_color_t theme_palette_swatch(int index);
+
 // The dynamic tint (Appearance > Dynamic tint): the neutral colours --
 // backgrounds, cards, the status bar -- borrow the accent's hue, the way
 // Material You colours a system from one seed. Each colour keeps its brightest

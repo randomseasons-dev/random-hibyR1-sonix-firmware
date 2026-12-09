@@ -2305,7 +2305,7 @@ static void dl_build(gui_config_t *cfg) {
 	lv_bar_set_range(dl_bar, 0, 1000);
 	lv_obj_set_style_bg_color(dl_bar, theme()->surface_pressed, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(dl_bar, LV_OPA_COVER, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(dl_bar, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(dl_bar, theme()->fill, LV_PART_INDICATOR);
 	lv_obj_set_style_radius(dl_bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 	lv_obj_set_style_radius(dl_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
 
@@ -2371,7 +2371,7 @@ void podcastpage_feed_download_many(const int *indices, int count, const char *f
 	}
 
 	// Theme colours are read at every opening: the card is built once.
-	lv_obj_set_style_bg_color(dl_bar, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(dl_bar, theme()->fill, LV_PART_INDICATOR);
 	lv_obj_set_hidden(dl_veil, false);
 	lv_obj_move_foreground(dl_veil);
 	power_hold_screen_on(true);
@@ -2526,7 +2526,7 @@ static void refresh_pills(void) {
 	refresh_section_tabs();
 	for (int k = 0; k < LISTEN_ROWS; k++) {
 		if (listen[k].bar) {
-			lv_obj_set_style_bg_color(listen[k].bar, theme()->accent, LV_PART_INDICATOR);
+			lv_obj_set_style_bg_color(listen[k].bar, theme()->fill, LV_PART_INDICATOR);
 		}
 	}
 }
@@ -2896,7 +2896,7 @@ static void build_listen_row(listen_row_t *row, lv_obj_t *parent) {
 	lv_bar_set_range(row->bar, 0, 1000);
 	lv_obj_set_style_bg_color(row->bar, theme()->surface_pressed, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(row->bar, LV_OPA_COVER, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(row->bar, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(row->bar, theme()->fill, LV_PART_INDICATOR);
 	lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 	lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
 	lv_obj_set_event_bubble(row->bar, true);

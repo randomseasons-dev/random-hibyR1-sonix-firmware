@@ -117,7 +117,7 @@ static void top_card(library_stat_t kind, const char *heading) {
 		int pct = (int)(rows[i].plays * 100 / most);
 		lv_obj_set_size(bar, lv_pct(pct < 3 ? 3 : pct), BAR_H);
 		lv_obj_set_style_radius(bar, BAR_H / 2, 0);
-		lv_obj_add_style(bar, &theme_style_accent_bg, 0);
+		lv_obj_add_style(bar, &theme_style_fill_bg, 0);
 	}
 }
 

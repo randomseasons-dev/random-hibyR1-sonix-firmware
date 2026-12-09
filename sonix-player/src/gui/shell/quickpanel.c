@@ -757,7 +757,7 @@ static void panel_prepare(void) {
 		value = max;
 	}
 	lv_slider_set_value(brightness_slider, (int32_t)value, LV_ANIM_OFF);
-	lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(brightness_slider, theme()->fill, LV_PART_INDICATOR);
 	// The sheet is built once at startup, so the knob outline has to be reapplied
 	// for whichever theme is live now; otherwise it keeps the ring (or lack of
 	// one) it was created with.
@@ -2152,7 +2152,7 @@ static void sleep_page_cb(lv_event_t *e) {
 	lv_obj_set_style_bg_color(sleep_slider, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(sleep_slider, LV_OPA_40, LV_PART_MAIN);
 	lv_obj_set_style_radius(sleep_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(sleep_slider, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(sleep_slider, theme()->fill, LV_PART_INDICATOR);
 	lv_obj_set_style_radius(sleep_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(sleep_slider, lv_color_white(), LV_PART_KNOB);
 	theme_apply_slider_knob(sleep_slider);
@@ -2661,7 +2661,7 @@ void quickpanel_init(gui_config_t *cfg) {
 	lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(brightness_slider, LV_OPA_40, LV_PART_MAIN);
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(brightness_slider, theme()->fill, LV_PART_INDICATOR);
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(brightness_slider, lv_color_white(), LV_PART_KNOB);
 	theme_apply_slider_knob(brightness_slider);

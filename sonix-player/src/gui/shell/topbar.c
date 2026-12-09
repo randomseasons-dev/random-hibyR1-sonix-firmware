@@ -1063,18 +1063,18 @@ void topbar_init(gui_config_t *cfg) {
 	lv_obj_set_flex_flow(container_right, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(container_right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	// The radios come first in the group and so sit leftmost: bluetooth, then
-	// wifi, then the charge percentage and the battery. Both start hidden;
-	// topbar_refresh_radios() decides what is shown.
-	bt_icon = lv_image_create(container_right);
-	lv_image_set_src(bt_icon, &icon_bluetooth_status);
-	lv_obj_add_style(bt_icon, &theme_style_icon, 0);
-	lv_obj_set_hidden(bt_icon, true);
-
+	// The radios come first in the group and so sit leftmost: wifi, then
+	// bluetooth (R1 fork 1.5.2: wifi first), then the charge percentage and the
+	// battery. Both start hidden; topbar_refresh_radios() decides what is shown.
 	wifi_icon = lv_image_create(container_right);
 	lv_image_set_src(wifi_icon, &icon_wifi_max);
 	lv_obj_add_style(wifi_icon, &theme_style_icon, 0);
 	lv_obj_set_hidden(wifi_icon, true);
+
+	bt_icon = lv_image_create(container_right);
+	lv_image_set_src(bt_icon, &icon_bluetooth_status);
+	lv_obj_add_style(bt_icon, &theme_style_icon, 0);
+	lv_obj_set_hidden(bt_icon, true);
 
 	// Charge level as a number, immediately left of the shell.
 	bat_label = lv_label_create(container_right);

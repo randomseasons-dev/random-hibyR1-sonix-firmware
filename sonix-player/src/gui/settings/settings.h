@@ -19,4 +19,8 @@ void settings_apply_screen_off(void);
 // five taps on the build number unlock it.
 void settings_refresh_devoptions(void);
 
+// R1 fork 1.5.2: the screen's rows (brightness, screen off, screensaver,
+// rotation), built into the Display page's list.
+void settings_build_screen_rows(lv_obj_t *container, lv_obj_t *screen);
+
 #endif // SETTINGS_H

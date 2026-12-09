@@ -212,7 +212,7 @@ static void layout(const char *title, const char *message, bool notes, bool prog
 	set_visible(notes_box, notes);
 	set_visible(bar, progress);
 	lv_obj_set_style_bg_color(bar, theme()->text_secondary, LV_PART_MAIN);
-	lv_obj_set_style_bg_color(bar, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(bar, theme()->fill, LV_PART_INDICATOR);
 }
 
 static void stop_polling(void) {

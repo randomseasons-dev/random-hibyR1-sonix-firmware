@@ -1913,7 +1913,7 @@ static void build_rows(page_t *p, int width) {
 		lv_obj_set_style_arc_width(row->arc, 4, LV_PART_MAIN);
 		lv_obj_set_style_arc_width(row->arc, 4, LV_PART_INDICATOR);
 		lv_obj_set_style_arc_color(row->arc, theme()->surface_pressed, LV_PART_MAIN);
-		lv_obj_set_style_arc_color(row->arc, theme()->accent, LV_PART_INDICATOR);
+		lv_obj_set_style_arc_color(row->arc, theme()->fill, LV_PART_INDICATOR);
 		lv_obj_set_style_pad_all(row->arc, 0, 0);
 		lv_obj_set_clickable(row->arc, false);
 		lv_obj_set_event_bubble(row->arc, true);
@@ -1953,7 +1953,7 @@ static void build_rows(page_t *p, int width) {
 		lv_bar_set_range(row->bar, 0, 1000);
 		lv_obj_set_style_bg_color(row->bar, theme()->surface_pressed, LV_PART_MAIN);
 		lv_obj_set_style_bg_opa(row->bar, LV_OPA_COVER, LV_PART_MAIN);
-		lv_obj_set_style_bg_color(row->bar, theme()->accent, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(row->bar, theme()->fill, LV_PART_INDICATOR);
 		lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_MAIN);
 		lv_obj_set_style_radius(row->bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
 		lv_obj_set_event_bubble(row->bar, true);
@@ -1993,9 +1993,9 @@ static void repaint_page(page_t *p) {
 		}
 		lv_obj_set_style_bg_color(p->rows[i].dot, theme()->accent, 0);
 		lv_obj_set_style_arc_color(p->rows[i].arc, theme()->surface_pressed, LV_PART_MAIN);
-		lv_obj_set_style_arc_color(p->rows[i].arc, theme()->accent, LV_PART_INDICATOR);
+		lv_obj_set_style_arc_color(p->rows[i].arc, theme()->fill, LV_PART_INDICATOR);
 		lv_obj_set_style_bg_color(p->rows[i].bar, theme()->surface_pressed, LV_PART_MAIN);
-		lv_obj_set_style_bg_color(p->rows[i].bar, theme()->accent, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(p->rows[i].bar, theme()->fill, LV_PART_INDICATOR);
 	}
 	if (p->resume_btn) {
 		lv_obj_set_style_bg_color(p->resume_btn, theme()->accent, 0);

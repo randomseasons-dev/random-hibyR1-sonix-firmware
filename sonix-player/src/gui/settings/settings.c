@@ -219,14 +219,15 @@ static void screensettings_loaded_cb(lv_event_t *e) {
 static void refresh_brightness_slider(void) {
 	theme_apply_slider_knob(brightness_slider);
 	if (brightness_slider) {
-		lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(brightness_slider, theme()->fill, LV_PART_INDICATOR);
 		lv_obj_set_style_bg_color(brightness_slider, theme()->text_secondary, LV_PART_MAIN);
 	}
 }
 
-static void build_screen_page(gui_config_t *cfg) {
-	screensettings_screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(screensettings_screen, cfg, "settings_screen");
+// R1 fork 1.5.2: the Screen page is gone; its rows open the Display page
+// (appearance.c), which hands in its own list and screen.
+void settings_build_screen_rows(lv_obj_t *container, lv_obj_t *screen) {
+	screensettings_screen = screen;
 
 	// The brightness card: name up top, the current percent on the right, a
 	// full-width slider underneath.
@@ -265,7 +266,7 @@ static void build_screen_page(gui_config_t *cfg) {
 	lv_obj_set_style_bg_opa(brightness_slider, LV_OPA_40, LV_PART_MAIN);
 
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(brightness_slider, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(brightness_slider, theme()->fill, LV_PART_INDICATOR);
 
 	lv_obj_set_style_radius(brightness_slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 	lv_obj_set_style_bg_color(brightness_slider, lv_color_white(), LV_PART_KNOB);
@@ -310,7 +311,6 @@ static void build_screen_page(gui_config_t *cfg) {
 	}
 
 	lv_obj_add_event_cb(screensettings_screen, screensettings_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	switcher_attach_back_gesture(screensettings_screen);
 	theme_register_refresh(refresh_brightness_slider);
 	// The pills carry hand-set colours, so a theme change has to repaint them.
 	theme_register_refresh(screensaver_refresh);
@@ -526,14 +526,12 @@ void settings_init(gui_config_t *cfg) {
 		lv_label_set_text_fmt(heading, "%s %s", tr("settings"), version);
 	}
 
-	build_screen_page(cfg);
 	build_other_page(cfg);
 	build_keyboard_page(cfg);
 
 	// In groups, like Music: how it looks, how it is driven, the device.
 	settingsrow_heading(container, "settings_section_personal");
 	settingsrow_add(container, "appearance", NULL, switch_screen_cb, appearance_screen);
-	settingsrow_add(container, "settings_screen", NULL, switch_screen_cb, screensettings_screen);
 	// R1 fork: English only, so there is no Language row.
 
 	settingsrow_heading(container, "settings_section_controls");

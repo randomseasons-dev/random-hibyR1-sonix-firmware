@@ -216,7 +216,7 @@ static void refresh_mseb_sliders(void) {
 	for (int i = 0; i < MSEB_BANDS; i++) {
 		theme_apply_slider_knob(mseb_sliders[i]);
 		if (mseb_sliders[i]) {
-			lv_obj_set_style_bg_color(mseb_sliders[i], theme()->accent, LV_PART_INDICATOR);
+			lv_obj_set_style_bg_color(mseb_sliders[i], theme()->fill, LV_PART_INDICATOR);
 			lv_obj_set_style_bg_color(mseb_sliders[i], theme()->text_secondary, LV_PART_MAIN);
 		}
 	}
@@ -887,7 +887,7 @@ static void build_mseb_page(gui_config_t *cfg) {
 		lv_obj_set_style_bg_color(slider, theme()->text_secondary, LV_PART_MAIN);
 		lv_obj_set_style_bg_opa(slider, LV_OPA_40, LV_PART_MAIN);
 		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-		lv_obj_set_style_bg_color(slider, theme()->accent, LV_PART_INDICATOR);
+		lv_obj_set_style_bg_color(slider, theme()->fill, LV_PART_INDICATOR);
 		lv_obj_set_style_radius(slider, LV_RADIUS_CIRCLE, LV_PART_KNOB);
 		lv_obj_set_style_bg_color(slider, lv_color_white(), LV_PART_KNOB);
 		theme_apply_slider_knob(slider);

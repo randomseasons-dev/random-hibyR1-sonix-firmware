@@ -8,6 +8,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/bootlogopage.h"
 #include "src/gui/settings/hometiles.h"
+#include "src/gui/settings/settings.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -22,6 +23,8 @@ static lv_obj_t *btn_dark;
 static lv_obj_t *btn_light;
 static lv_obj_t *btn_clock[4]; // left / centre / right / hidden
 static lv_obj_t *btn_accent[THEME_ACCENT_COUNT]; // the coloured circles
+static lv_obj_t *accent_note; // R1 fork 1.5.2: shown while a colour theme has its own colours
+static void refresh_accent_buttons(void);
 static lv_obj_t *tint_toggle;
 static lv_obj_t *battery_percent_toggle;
 static lv_obj_t *statusbar_always_toggle;
@@ -123,6 +126,7 @@ static void refresh_palette_buttons(void) {
 static void palette_pick_cb(lv_event_t *e) {
 	theme_set_palette((int)(intptr_t)lv_event_get_user_data(e));
 	refresh_buttons();
+	refresh_accent_buttons();
 }
 
 static lv_obj_t *make_palette_choice(lv_obj_t *parent, int index) {
@@ -157,6 +161,23 @@ static lv_obj_t *make_palette_choice(lv_obj_t *parent, int index) {
 // The active circle wears a ring in the text colour; the rest sit flat.
 static void refresh_accent_buttons(void) {
 	int active_accent = theme_get_accent();
+	// R1 fork 1.5.2: the accent is the standard theme's; a colour theme
+	// brings its own, so the circles rest greyed out under it.
+	bool standard = theme_get_palette() == THEME_PALETTE_STANDARD;
+	if (accent_note) {
+		lv_obj_set_hidden(accent_note, standard);
+	}
+	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
+		if (!btn_accent[i]) {
+			continue;
+		}
+		if (standard) {
+			lv_obj_remove_state(btn_accent[i], LV_STATE_DISABLED);
+		} else {
+			lv_obj_add_state(btn_accent[i], LV_STATE_DISABLED);
+		}
+		lv_obj_set_style_opa(btn_accent[i], standard ? LV_OPA_COVER : LV_OPA_30, 0);
+	}
 	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
 		if (!btn_accent[i]) {
 			continue;
@@ -235,6 +256,7 @@ static void pick_cb(lv_event_t *e) {
 	bool dark = (bool)(uintptr_t)lv_event_get_user_data(e);
 	theme_set_dark(dark);
 	refresh_buttons();
+	refresh_accent_buttons();
 }
 
 static lv_obj_t *make_choice(lv_obj_t *parent, const char *text, bool dark) {
@@ -256,6 +278,10 @@ static lv_obj_t *make_choice(lv_obj_t *parent, const char *text, bool dark) {
 
 void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(appearance_screen, cfg, "appearance");
+
+	// R1 fork 1.5.2: Appearance and Screen are one page, Display, the screen's
+	// own rows first.
+	settings_build_screen_rows(container, appearance_screen);
 
 	// One tall card: the option's name on top, the two choices under it.
 	lv_obj_t *card = lv_obj_create(container);
@@ -379,6 +405,13 @@ void appearance_init(gui_config_t *cfg) {
 	for (int i = 0; i < THEME_ACCENT_COUNT; i++) {
 		btn_accent[i] = make_accent_circle(accent_row, i);
 	}
+
+	accent_note = lv_label_create(accent_card);
+	lv_label_set_long_mode(accent_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_width(accent_note, lv_pct(100));
+	lv_obj_add_style(accent_note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(accent_note, &font_ui_22, 0);
+	lv_label_set_text(accent_note, tr("appearance_accent_standard_only"));
 
 	// Straight under the accent, because it is what the tint is made from: the
 	// same hue carried across the backgrounds, the cards and the status bar.

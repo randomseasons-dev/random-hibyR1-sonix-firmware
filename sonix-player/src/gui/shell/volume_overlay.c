@@ -64,7 +64,7 @@ static void apply_theme(void) {
 	lv_obj_set_style_bg_color(overlay_slider, theme()->text_primary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(overlay_slider, LV_OPA_20, LV_PART_MAIN);
 
-	lv_obj_set_style_bg_color(overlay_slider, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(overlay_slider, theme()->fill, LV_PART_INDICATOR);
 	theme_apply_slider_knob(overlay_slider);
 }
 

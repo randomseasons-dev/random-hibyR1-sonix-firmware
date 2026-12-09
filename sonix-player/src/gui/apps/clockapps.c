@@ -791,7 +791,7 @@ static void refresh_theme(void) {
 		lv_obj_set_style_text_color(cd_rollers[i], t->accent, LV_PART_SELECTED);
 	}
 	lv_obj_set_style_arc_color(cd_ring, t->surface_pressed, LV_PART_MAIN);
-	lv_obj_set_style_arc_color(cd_ring, t->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_arc_color(cd_ring, t->fill, LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(cd_play_btn, t->accent, 0);
 	lv_obj_set_style_bg_color(cd_reset_btn, t->surface_pressed, 0);
 	lv_obj_set_style_text_color(cd_reset_label, t->text_primary, 0);

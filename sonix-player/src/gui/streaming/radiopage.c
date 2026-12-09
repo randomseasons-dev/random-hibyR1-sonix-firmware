@@ -1071,7 +1071,7 @@ static void build_list_page(gui_config_t *cfg) {
 		lv_obj_set_ignore_layout(row->playmark, true);
 		lv_obj_set_size(row->playmark, PLAYMARK_WIDTH, PLAYMARK_HEIGHT);
 		lv_obj_align(row->playmark, LV_ALIGN_LEFT_MID, PLAYMARK_INSET - ROW_PAD_HOR, 0);
-		lv_obj_add_style(row->playmark, &theme_style_accent_bg, 0);
+		lv_obj_add_style(row->playmark, &theme_style_fill_bg, 0);
 		lv_obj_set_style_radius(row->playmark, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_border_width(row->playmark, 0, 0);
 		lv_obj_set_style_shadow_width(row->playmark, 0, 0);

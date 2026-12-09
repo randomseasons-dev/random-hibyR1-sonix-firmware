@@ -2784,7 +2784,7 @@ static void drop_line_show(panel_t *p, int before_index) {
 		lv_obj_set_style_border_width(drop_line, 0, 0);
 		lv_obj_set_style_shadow_width(drop_line, 0, 0);
 		lv_obj_set_style_pad_all(drop_line, 0, 0);
-		lv_obj_add_style(drop_line, &theme_style_accent_bg, 0);
+		lv_obj_add_style(drop_line, &theme_style_fill_bg, 0);
 		lv_obj_set_style_radius(drop_line, 2, 0);
 	} else if (lv_obj_get_parent(drop_line) != p->body) {
 		lv_obj_set_parent(drop_line, p->body);
@@ -3936,7 +3936,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 		lv_obj_set_ignore_layout(row->playmark, true);
 		lv_obj_set_size(row->playmark, PLAYMARK_WIDTH, PLAYMARK_HEIGHT);
 		lv_obj_align(row->playmark, LV_ALIGN_LEFT_MID, PLAYMARK_INSET - ROW_PAD, 0);
-		lv_obj_add_style(row->playmark, &theme_style_accent_bg, 0);
+		lv_obj_add_style(row->playmark, &theme_style_fill_bg, 0);
 		lv_obj_set_style_radius(row->playmark, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_style_border_width(row->playmark, 0, 0);
 		lv_obj_set_style_shadow_width(row->playmark, 0, 0);

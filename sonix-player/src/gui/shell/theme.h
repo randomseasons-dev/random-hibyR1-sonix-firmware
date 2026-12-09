@@ -15,7 +15,12 @@ typedef struct {
 	lv_color_t cover_bg;	   // behind the artwork, when a track has none
 	lv_color_t text_primary;
 	lv_color_t text_secondary;
-	lv_color_t accent;		   // the blue used for active things
+	lv_color_t accent;		   // the blue used for active things: buttons, chosen pills
+	// R1 fork 1.5.2: the other active colours, each its own in a named theme
+	// (the standard theme sets all three to the accent).
+	lv_color_t fill;   // the filled part of sliders, progress bars and rings; now-playing marks
+	lv_color_t toggle; // a switch that is on
+	lv_color_t select; // the chosen tab, the chosen search pill
 	bool dark;
 } theme_palette_t;
 
@@ -38,6 +43,7 @@ extern lv_style_t theme_style_switch_checked; // image_recolor for monochrome ic
 // snapshot -- it keeps whichever accent was live when the page was built, and
 // does not follow a later change.
 extern lv_style_t theme_style_accent_bg;
+extern lv_style_t theme_style_fill_bg; // R1 fork 1.5.2: palette fill, for slider fills and marks
 
 // The unfilled part of a slider's track: the secondary text colour at low
 // opacity, which reads as a quiet groove on both palettes.

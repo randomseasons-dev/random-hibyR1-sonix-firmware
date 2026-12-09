@@ -497,7 +497,7 @@ static void modal_init(gui_config_t *cfg) {
 	lv_bar_set_value(modal_bar, 0, LV_ANIM_OFF);
 	lv_obj_set_style_radius(modal_bar, 4, 0);
 	lv_obj_set_style_radius(modal_bar, 4, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(modal_bar, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(modal_bar, theme()->fill, LV_PART_INDICATOR);
 	lv_obj_set_hidden(modal_bar, true);
 }
 

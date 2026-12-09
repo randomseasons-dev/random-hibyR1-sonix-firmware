@@ -136,7 +136,7 @@ static void sd_refresh(void) {
 	// lose exactly the borderline cases, and on a two-terabyte card free * 100
 	// still fits comfortably in 64 bits.
 	bool low = usage.free * 100 <= usage.total * SD_LOW_PERCENT;
-	lv_obj_set_style_bg_color(sd_bar, low ? BAR_RED : theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(sd_bar, low ? BAR_RED : theme()->fill, LV_PART_INDICATOR);
 }
 
 // ---------------------------------------------------------------------------
@@ -269,7 +269,7 @@ static void build_sysinfo_page(gui_config_t *cfg) {
 	lv_obj_set_style_bg_color(sd_bar, theme()->text_secondary, LV_PART_MAIN);
 	lv_obj_set_style_bg_opa(sd_bar, LV_OPA_40, LV_PART_MAIN);
 	lv_obj_set_style_radius(sd_bar, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(sd_bar, theme()->accent, LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(sd_bar, theme()->fill, LV_PART_INDICATOR);
 
 	// --- the two versions ---
 	// The system version carries the thank-you (see easteregg.c), so it stays

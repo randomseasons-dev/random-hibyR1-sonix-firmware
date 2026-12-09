@@ -386,7 +386,7 @@ void ccsettings_init(gui_config_t *cfg) {
 	lv_obj_set_style_border_width(drop_line, 0, 0);
 	lv_obj_set_style_shadow_width(drop_line, 0, 0);
 	lv_obj_set_style_pad_all(drop_line, 0, 0);
-	lv_obj_add_style(drop_line, &theme_style_accent_bg, 0);
+	lv_obj_add_style(drop_line, &theme_style_fill_bg, 0);
 	lv_obj_set_style_radius(drop_line, 2, 0);
 	lv_obj_set_hidden(drop_line, true);
 

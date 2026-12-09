@@ -16,6 +16,7 @@ lv_style_t theme_style_icon;
 lv_style_t theme_style_switch;		   // switch track, off state
 lv_style_t theme_style_switch_checked; // switch indicator, on state
 lv_style_t theme_style_accent_bg;	   // anything that must follow the accent
+lv_style_t theme_style_fill_bg;		   // slider fills, progress, now-playing marks
 lv_style_t theme_style_slider_track;   // a slider's unfilled part
 
 // GNOME Adwaita (libadwaita) colours, dark variant: window #242424, cards
@@ -64,6 +65,10 @@ static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
 			.cover_bg = LV_COLOR_MAKE(14, 14, 14),
 			.text_primary = LV_COLOR_MAKE(255, 255, 255),
 			.text_secondary = LV_COLOR_MAKE(150, 150, 150),
+			.accent = LV_COLOR_MAKE(229, 57, 53),
+			.fill = LV_COLOR_MAKE(238, 238, 238),
+			.toggle = LV_COLOR_MAKE(255, 112, 67),
+			.select = LV_COLOR_MAKE(97, 97, 97),
 			.dark = true,
 		},
 	[THEME_PALETTE_MIDNIGHT] =
@@ -75,6 +80,10 @@ static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
 			.cover_bg = LV_COLOR_MAKE(20, 27, 46),
 			.text_primary = LV_COLOR_MAKE(236, 241, 255),
 			.text_secondary = LV_COLOR_MAKE(146, 157, 188),
+			.accent = LV_COLOR_MAKE(0, 151, 167),
+			.fill = LV_COLOR_MAKE(149, 117, 205),
+			.toggle = LV_COLOR_MAKE(38, 198, 218),
+			.select = LV_COLOR_MAKE(57, 73, 171),
 			.dark = true,
 		},
 	[THEME_PALETTE_FOREST] =
@@ -86,6 +95,10 @@ static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
 			.cover_bg = LV_COLOR_MAKE(26, 38, 30),
 			.text_primary = LV_COLOR_MAKE(236, 245, 238),
 			.text_secondary = LV_COLOR_MAKE(150, 171, 156),
+			.accent = LV_COLOR_MAKE(85, 139, 47),
+			.fill = LV_COLOR_MAKE(255, 179, 0),
+			.toggle = LV_COLOR_MAKE(124, 179, 66),
+			.select = LV_COLOR_MAKE(46, 125, 50),
 			.dark = true,
 		},
 	[THEME_PALETTE_SEPIA] =
@@ -97,6 +110,10 @@ static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
 			.cover_bg = LV_COLOR_MAKE(228, 215, 192),
 			.text_primary = LV_COLOR_MAKE(72, 56, 38),
 			.text_secondary = LV_COLOR_MAKE(128, 107, 82),
+			.accent = LV_COLOR_MAKE(160, 82, 45),
+			.fill = LV_COLOR_MAKE(122, 122, 31),
+			.toggle = LV_COLOR_MAKE(181, 101, 29),
+			.select = LV_COLOR_MAKE(141, 110, 99),
 			.dark = false,
 		},
 };
@@ -200,8 +217,13 @@ static lv_color_t tint_with(lv_color_t c, lv_color_t accent, float strength) {
 static void rebuild_active(void) {
 	theme_palette_t *base = dark_selected ? &palette_dark : &palette_light;
 	if (palette_index > THEME_PALETTE_STANDARD && palette_index < THEME_PALETTE_COUNT) {
+		// R1 fork 1.5.2: a named theme keeps its own colours; the accent
+		// picker is the standard theme's.
 		base = &palette_named[palette_index];
-		base->accent = palette_dark.accent;
+	} else {
+		base->fill = base->accent;
+		base->toggle = base->accent;
+		base->select = base->accent;
 	}
 
 	if (!dynamic_tint) {
@@ -238,9 +260,10 @@ static void apply_palette(void) {
 	lv_style_set_image_recolor(&theme_style_icon, active->text_primary);
 
 	lv_style_set_bg_color(&theme_style_switch, active->surface_pressed);
-	lv_style_set_bg_color(&theme_style_switch_checked, active->accent);
+	lv_style_set_bg_color(&theme_style_switch_checked, active->toggle);
 
 	lv_style_set_bg_color(&theme_style_accent_bg, active->accent);
+	lv_style_set_bg_color(&theme_style_fill_bg, active->fill);
 	lv_style_set_bg_color(&theme_style_slider_track, active->text_secondary);
 }
 
@@ -274,6 +297,8 @@ void theme_init(void) {
 
 	lv_style_init(&theme_style_accent_bg);
 	lv_style_set_bg_opa(&theme_style_accent_bg, LV_OPA_COVER);
+	lv_style_init(&theme_style_fill_bg);
+	lv_style_set_bg_opa(&theme_style_fill_bg, LV_OPA_COVER);
 	lv_style_init(&theme_style_slider_track);
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
 	lv_style_set_radius(&theme_style_slider_track, LV_RADIUS_CIRCLE);

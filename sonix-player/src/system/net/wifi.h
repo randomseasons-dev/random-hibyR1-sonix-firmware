@@ -76,6 +76,7 @@ typedef enum {
 	WIFI_FAIL_OTHER,	 // no association, and nothing to say about why
 	WIFI_FAIL_WRONG_KEY, // the passphrase was refused or is malformed
 	WIFI_FAIL_REFUSED,	 // the command never reached wpa_supplicant
+	WIFI_FAIL_NEEDS_KEY, // secured, and no passphrase here to join it with
 } wifi_fail_t;
 
 // Starts the worker thread and, if the switch was left on, brings the radio
@@ -137,6 +138,9 @@ void wifi_forget(const char *ssid);
 wifi_op_t wifi_take_op_result(char *ssid_out, int ssid_size);
 // True while a join, a disconnect or a forget is still in progress.
 bool wifi_op_running(void);
+// True while a join, a disconnect or a forget is running, with the network it
+// is about in `ssid_out` ("" for a disconnect).
+bool wifi_op_busy_ssid(char *ssid_out, int ssid_size);
 
 // Why the last connect failed. Unlike the result above this is not consumed by
 // reading it: it is set when an attempt ends and stays until the next one

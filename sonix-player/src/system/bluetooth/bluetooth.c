@@ -153,6 +153,8 @@ static bool g_enabled;
 static bool g_busy;
 static bool g_scanning;
 static bool g_discoverable; // what the Bluetooth list page asked for, last
+// R1 fork 1.4.12: what bluez was last told (-1 = not told since the bring-up).
+static int g_visible_applied = -1;
 static int g_seen_count;   // device objects bluez held at the last refresh
 static int g_hidden_count; // ...of which nameless and not audio gear
 static bt_state_t g_state = BT_STATE_OFF;
@@ -165,6 +167,9 @@ static int g_found_count;
 
 static bt_op_t g_op = BT_OP_IDLE;
 static char g_op_name[BT_NAME_MAX];
+// R1 fork 1.4.12: which action the result is about, and why a connect failed.
+static bt_opkind_t g_op_kind = BT_OPKIND_OTHER;
+static bt_fail_t g_fail = BT_FAIL_NONE;
 
 static char g_local_name[BT_NAME_MAX] = "HiBy Music";
 
@@ -1325,7 +1330,51 @@ static void set_op(bt_op_t op, const char *name) {
 	pthread_mutex_unlock(&lock);
 }
 
+// R1 fork 1.4.12: marks the job that starts now as the one the next result is
+// about, so a result is never reported as some other action tapped meanwhile.
+static void set_op_kind(bt_opkind_t kind, const char *name) {
+	pthread_mutex_lock(&lock);
+	g_op_kind = kind;
+	g_op = BT_OP_BUSY;
+	g_fail = BT_FAIL_NONE;
+	if (name) {
+		snprintf(g_op_name, sizeof(g_op_name), "%s", name);
+	}
+	pthread_mutex_unlock(&lock);
+}
+
 static void do_read_codecs(void);
+
+// R1 fork 1.4.12: whether other devices can find this player. On the Bluetooth
+// page, as before; and while Bluetooth DAC is on with nothing connected to send
+// to it, so a computer or a phone can find it from any screen. Hidden again
+// once one is connected: a paired one reconnects without searching. Worker
+// only; bluez is told only when the answer changes.
+static void update_visibility(void) {
+	char sender[BT_MAC_MAX];
+	bool sending = btstack_audio_source(sender, sizeof(sender));
+	pthread_mutex_lock(&lock);
+	bool page = g_discoverable;
+	bool dac = g_receiver_profile;
+	bool enabled = g_enabled;
+	bool connected = false;
+	for (int i = 0; i < g_paired_count && !connected; i++) {
+		connected = g_paired[i].connected && !g_paired[i].headphones;
+	}
+	pthread_mutex_unlock(&lock);
+	if (!enabled) {
+		return;
+	}
+	bool want = page || (dac && !sending && !connected);
+	if ((int)want == g_visible_applied) {
+		return;
+	}
+	if (btstack_set_discoverable(want)) {
+		g_visible_applied = want ? 1 : 0;
+		fprintf(stderr, "bluetooth: %s to other devices (page %s, DAC %s, sender %s)\n", want ? "findable" : "hidden",
+				page ? "open" : "closed", dac ? "on" : "off", sending || connected ? "connected" : "none");
+	}
+}
 
 static void read_sink_rate(const char *mac) {
 	btstack_stream_t info;
@@ -1577,6 +1626,13 @@ static void refresh_devices(void) {
 		row.connected = devices[i].connected;
 		row.trusted = devices[i].trusted;
 		row.rssi = devices[i].rssi;
+		// Headphones or a speaker: they take A2DP, and they are not a
+		// computer or a phone (major classes 1 and 2), some of which list the
+		// sink UUID too.
+		{
+			unsigned major = (devices[i].cod >> 8) & 0x1f;
+			row.headphones = devices[i].audio_sink && major != 0x01 && major != 0x02;
+		}
 
 		// bluez hands back the address as the alias when it has nothing better,
 		// sometimes with dashes instead of colons, and that is the same as
@@ -1645,6 +1701,9 @@ static void refresh_devices(void) {
 	pthread_mutex_unlock(&lock);
 
 	refresh_audio_state();
+	// A computer or a phone connecting or leaving changes whether the player
+	// should be findable while Bluetooth DAC is on.
+	update_visibility();
 }
 
 // Hands bluez every rename waiting for it. Worker only: bluez is asked over the
@@ -1922,6 +1981,11 @@ static bool connect_device(const char *mac) {
 
 	char why[160];
 	bool ok = btstack_connect(mac, CONNECT_TIMEOUT_MS, why, sizeof(why));
+	// R1 fork 1.4.12: a page timeout ("Host is down"), or no answer at all, is
+	// a device that is off, out of range or connected to something else --
+	// worth saying, because it is the one the user can fix.
+	bool unreachable = !ok && (!why[0] || strstr(why, "Host is down") != NULL || strstr(why, "Timeout") != NULL ||
+							   strstr(why, "timeout") != NULL);
 	if (!ok && connect_was_refused(why)) {
 		// Not a speaker that is off or out of range -- that is a page
 		// timeout, "Host is down", five seconds of nothing. This one answered
@@ -1943,6 +2007,9 @@ static bool connect_device(const char *mac) {
 		}
 	}
 	fprintf(stderr, "bluetooth: connect %s -> %s\n", mac, ok ? "ok" : "FAILED");
+	pthread_mutex_lock(&lock);
+	g_fail = ok ? BT_FAIL_NONE : (unreachable ? BT_FAIL_UNREACHABLE : BT_FAIL_OTHER);
+	pthread_mutex_unlock(&lock);
 	if (ok) {
 		remember_last_device(mac);
 		// Device1.Connect returning says the ACL link is up. It does not say
@@ -2247,10 +2314,8 @@ static bool bring_stack_up(void) {
 	// Whatever the page last asked for, and not a flat false: turning Bluetooth
 	// on from that page brings the stack up while the page is open, and a false
 	// here would leave it invisible on the one screen where it should not be.
-	pthread_mutex_lock(&lock);
-	bool visible = g_discoverable;
-	pthread_mutex_unlock(&lock);
-	btstack_set_discoverable(visible);
+	g_visible_applied = -1;
+	update_visibility();
 
 	read_local_name();
 	pthread_mutex_lock(&lock);
@@ -2274,6 +2339,7 @@ static void bring_stack_down(bool deliberate) {
 	apply_renames();
 
 	btstack_discovery(false);
+	g_visible_applied = -1;
 
 	// Whatever is connected is disconnected properly rather than having the
 	// radio pulled out from under it: a link torn down by the transport going
@@ -2538,9 +2604,98 @@ static void do_auto_codec(const char *mac) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// R1 fork 1.4.12: only codecs that can work are offered
+//
+// The lists come from the device on the other end. Two things are taken out of
+// them: a codec this player's bluealsa does not run in that direction (what it
+// can send and what it can decode are different lists, read from bluealsa -h),
+// and a codec that was tried on this link and did not take -- the switch was
+// refused, or the link came back on another codec. That one stays hidden until
+// the device connects again. The codec in use is always kept.
+// ---------------------------------------------------------------------------
+
+#define BAD_CODECS_MAX 6
+
+typedef struct {
+	char mac[BT_MAC_MAX];
+	char codecs[BAD_CODECS_MAX][BT_CODEC_MAX];
+	int count;
+} bad_codecs_t;
+
+static bad_codecs_t bad_send, bad_receive; // worker and readers, under `lock`
+
+static bool codec_same(const char *a, const char *b) {
+	char ka[BT_CODEC_MAX], kb[BT_CODEC_MAX];
+	codec_normalise(a, ka, sizeof(ka));
+	codec_normalise(b, kb, sizeof(kb));
+	return ka[0] && strcmp(ka, kb) == 0;
+}
+
+// With the lock.
+static bool codec_marked_bad(const bad_codecs_t *bad, const char *mac, const char *codec) {
+	if (!mac || strcasecmp(bad->mac, mac) != 0) {
+		return false;
+	}
+	for (int i = 0; i < bad->count; i++) {
+		if (codec_same(bad->codecs[i], codec)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void mark_codec_bad(bad_codecs_t *bad, const char *mac, const char *codec) {
+	pthread_mutex_lock(&lock);
+	if (strcasecmp(bad->mac, mac) != 0) {
+		memset(bad, 0, sizeof(*bad));
+		snprintf(bad->mac, sizeof(bad->mac), "%s", mac);
+	}
+	if (!codec_marked_bad(bad, mac, codec) && bad->count < BAD_CODECS_MAX) {
+		snprintf(bad->codecs[bad->count++], BT_CODEC_MAX, "%.*s", BT_CODEC_MAX - 1, codec);
+	}
+	pthread_mutex_unlock(&lock);
+	fprintf(stderr, "bluetooth: %s did not take %s; not offered again until it reconnects\n", mac, codec);
+}
+
+// Forgets the marks of a device that is no longer the one connected.
+static void clear_bad_codecs_unless(bad_codecs_t *bad, const char *mac) {
+	pthread_mutex_lock(&lock);
+	if (bad->mac[0] && (!mac || strcasecmp(bad->mac, mac) != 0)) {
+		memset(bad, 0, sizeof(*bad));
+	}
+	pthread_mutex_unlock(&lock);
+}
+
+// Keeps in `list` only what this player runs in that direction and what has
+// not failed on this device. `selected` always stays. Returns the new count.
+static int filter_codecs(char list[][BT_CODEC_MAX], int count, bool receiving, const char *mac, const char *selected) {
+	const int local_count = receiving ? local_sink_count : local_source_count;
+	int kept = 0;
+	pthread_mutex_lock(&lock);
+	const bad_codecs_t *bad = receiving ? &bad_receive : &bad_send;
+	for (int i = 0; i < count; i++) {
+		bool in_use = selected && selected[0] && codec_same(list[i], selected);
+		bool runs_here = local_count == 0; // bluealsa never said: nothing to go on, keep it
+		for (int j = 0; j < local_count && !runs_here; j++) {
+			runs_here = codec_same(list[i], receiving ? local_sink_codecs[j] : local_source_codecs[j]);
+		}
+		if (!in_use && (!runs_here || codec_marked_bad(bad, mac, list[i]))) {
+			continue;
+		}
+		if (kept != i) {
+			memcpy(list[kept], list[i], BT_CODEC_MAX);
+		}
+		kept++;
+	}
+	pthread_mutex_unlock(&lock);
+	return kept;
+}
+
 static void do_read_codecs(void) {
 	char mac[BT_MAC_MAX];
 	if (!connected_mac(mac, sizeof(mac))) {
+		clear_bad_codecs_unless(&bad_send, NULL);
 		pthread_mutex_lock(&lock);
 		g_codec_count = 0;
 		g_codec_selected[0] = '\0';
@@ -2553,6 +2708,8 @@ static void do_read_codecs(void) {
 	char codecs[BT_MAX_CODECS][BT_CODEC_MAX];
 	char selected[BT_CODEC_MAX] = "";
 	int count = btstack_codecs(mac, codecs, BT_MAX_CODECS, selected, sizeof(selected));
+	clear_bad_codecs_unless(&bad_send, mac);
+	count = filter_codecs(codecs, count, false, mac, selected);
 	// A codec chosen again can come with another rate.
 	read_sink_rate(mac);
 
@@ -2576,6 +2733,17 @@ static void do_set_codec(const char *codec) {
 	// back a moment later and the codec with it.
 	sleep_ms(600);
 	do_read_codecs();
+	// R1 fork 1.4.12: refused, or back on something else -- not offered again
+	// on this link.
+	pthread_mutex_lock(&lock);
+	bool known = g_codec_selected[0] != 0;
+	bool took = known && codec_same(g_codec_selected, codec);
+	pthread_mutex_unlock(&lock);
+	if (!done || (known && !took)) {
+		mark_codec_bad(&bad_send, mac, codec);
+		done = false;
+		do_read_codecs();
+	}
 	set_op(done ? BT_OP_OK : BT_OP_FAILED, codec);
 }
 
@@ -2651,6 +2819,15 @@ static void do_set_receiver_codec(const char *codec) {
 	}
 
 	do_read_receiver();
+	// R1 fork 1.4.12: the same for the sending device's codecs.
+	pthread_mutex_lock(&lock);
+	bool known = g_rx_stream.codec[0] != '\0';
+	bool took = known && codec_same(g_rx_stream.codec, codec);
+	pthread_mutex_unlock(&lock);
+	if (!done || (known && !took)) {
+		mark_codec_bad(&bad_receive, mac, codec);
+		done = false;
+	}
 	set_op(done ? BT_OP_OK : BT_OP_FAILED, codec);
 }
 
@@ -2743,9 +2920,18 @@ int bluetooth_receiver_codecs(char out[][BT_CODEC_MAX], int max, char *selected,
 
 	char mac[BT_MAC_MAX];
 	if (!btstack_audio_source(mac, sizeof(mac))) {
+		clear_bad_codecs_unless(&bad_receive, NULL);
 		return 0;
 	}
-	return btstack_codecs_dir(mac, true, out, max, selected, selected_size ? (size_t)selected_size : 0);
+	char in_use[BT_CODEC_MAX] = "";
+	int count = btstack_codecs_dir(mac, true, out, max, in_use, sizeof(in_use));
+	if (selected && selected_size) {
+		snprintf(selected, (size_t)selected_size, "%s", in_use);
+	}
+	clear_bad_codecs_unless(&bad_receive, mac);
+	// R1 fork 1.4.12: only what this player can decode, and nothing that
+	// already failed on this link.
+	return filter_codecs(out, count, true, mac, in_use);
 }
 
 bool bluetooth_receiver_track(bt_track_t *out) {
@@ -2765,6 +2951,7 @@ void bluetooth_receiver_set_codec(const char *codec) {
 	if (!codec || !codec[0]) {
 		return;
 	}
+	set_op_kind(BT_OPKIND_OTHER, NULL);
 	job_t job = {.type = JOB_RX_CODEC};
 	snprintf(job.text, sizeof(job.text), "%s", codec);
 	post_job(&job);
@@ -3042,6 +3229,7 @@ static void *bluetooth_worker(void *arg) {
 
 			case JOB_PAIR:
 				name_for(job.mac, name, sizeof(name));
+				set_op_kind(BT_OPKIND_PAIR, name);
 				// Pairing and connecting are one step from the user's side: a
 				// device that has just been paired and does nothing is not what
 				// anyone meant by tapping their headphones.
@@ -3051,12 +3239,14 @@ static void *bluetooth_worker(void *arg) {
 
 			case JOB_CONNECT:
 				name_for(job.mac, name, sizeof(name));
+				set_op_kind(BT_OPKIND_CONNECT, name);
 				set_op(connect_device(job.mac) ? BT_OP_OK : BT_OP_FAILED, name);
 				refresh_devices();
 				break;
 
 			case JOB_DISCONNECT:
 				name_for(job.mac, name, sizeof(name));
+				set_op_kind(BT_OPKIND_DISCONNECT, name);
 				// Logged, because in the log a link closed from here and a
 				// speaker dropping the link look exactly the same otherwise.
 				fprintf(stderr, "bluetooth: disconnecting %s (asked for)\n", job.mac);
@@ -3068,6 +3258,7 @@ static void *bluetooth_worker(void *arg) {
 
 			case JOB_FORGET:
 				name_for(job.mac, name, sizeof(name));
+				set_op_kind(BT_OPKIND_FORGET, name);
 				fprintf(stderr, "bluetooth: forgetting %s\n", job.mac);
 				btstack_disconnect(job.mac);
 				set_op(btstack_remove(job.mac) ? BT_OP_OK : BT_OP_FAILED, name);
@@ -3095,11 +3286,12 @@ static void *bluetooth_worker(void *arg) {
 						invite_sources();
 					}
 				}
+				update_visibility();
 				break;
 			}
 
 			case JOB_DISCOVERABLE:
-				btstack_set_discoverable(job.arg_int != 0);
+				update_visibility();
 				break;
 
 			case JOB_SET_NAME: {
@@ -3407,7 +3599,38 @@ static void post_device_job(job_type_t type, const char *mac) {
 	if (!mac || !mac[0]) {
 		return;
 	}
-	set_op(BT_OP_BUSY, NULL);
+	// R1 fork 1.4.12: named at once, so the page can say "Connecting to X"
+	// from the tap rather than from whenever the worker gets to it.
+	char name[BT_NAME_MAX];
+	name_for(mac, name, sizeof(name));
+	bt_opkind_t kind = type == JOB_PAIR		  ? BT_OPKIND_PAIR
+					   : type == JOB_CONNECT	  ? BT_OPKIND_CONNECT
+					   : type == JOB_DISCONNECT ? BT_OPKIND_DISCONNECT
+					   : type == JOB_FORGET	  ? BT_OPKIND_FORGET
+											  : BT_OPKIND_OTHER;
+	set_op_kind(kind, name);
+
+	// And a search that is running or waiting gives way: the running one ends
+	// within a second (do_scan watches g_scanning), the waiting one is dropped.
+	pthread_mutex_lock(&lock);
+	int kept = 0;
+	job_t keep[JOB_QUEUE_LEN];
+	for (int i = 0; i < queue_count; i++) {
+		const job_t *queued = &queue[(queue_head + i) % JOB_QUEUE_LEN];
+		if (queued->type != JOB_SCAN) {
+			keep[kept++] = *queued;
+		}
+	}
+	for (int i = 0; i < kept; i++) {
+		queue[(queue_head + i) % JOB_QUEUE_LEN] = keep[i];
+	}
+	queue_count = kept;
+	bool was_scanning = g_scanning;
+	g_scanning = false;
+	pthread_mutex_unlock(&lock);
+	if (was_scanning) {
+		fprintf(stderr, "bluetooth: search stopped for what was tapped\n");
+	}
 
 	job_t job = {.type = type};
 	snprintf(job.mac, sizeof(job.mac), "%s", mac);
@@ -3650,7 +3873,7 @@ void bluetooth_set_codec(const char *codec) {
 	// Sent, not written down. The player picks the best one on its own at every
 	// connection; this is the one link that is up being told to use something
 	// else, and it lasts as long as that link does.
-	set_op(BT_OP_BUSY, NULL);
+	set_op_kind(BT_OPKIND_OTHER, NULL);
 
 	job_t job = {.type = JOB_SET_CODEC};
 	snprintf(job.text, sizeof(job.text), "%s", codec);
@@ -3706,6 +3929,33 @@ void bluetooth_notify_volume(int percent) {
 		job_t job = {.type = JOB_VOLUME};
 		post_job(&job);
 	}
+}
+
+bt_opkind_t bluetooth_last_op_kind(void) {
+	pthread_mutex_lock(&lock);
+	bt_opkind_t kind = g_op_kind;
+	pthread_mutex_unlock(&lock);
+	return kind;
+}
+
+bt_fail_t bluetooth_last_failure(void) {
+	pthread_mutex_lock(&lock);
+	bt_fail_t fail = g_fail;
+	pthread_mutex_unlock(&lock);
+	return fail;
+}
+
+bool bluetooth_op_busy_name(char *name_out, int name_size, bt_opkind_t *kind_out) {
+	pthread_mutex_lock(&lock);
+	bool busy = g_op == BT_OP_BUSY && g_op_kind != BT_OPKIND_OTHER;
+	if (name_out && name_size > 0) {
+		snprintf(name_out, (size_t)name_size, "%s", busy ? g_op_name : "");
+	}
+	if (kind_out) {
+		*kind_out = g_op_kind;
+	}
+	pthread_mutex_unlock(&lock);
+	return busy;
 }
 
 bt_op_t bluetooth_take_op_result(char *name_out, int name_size) {

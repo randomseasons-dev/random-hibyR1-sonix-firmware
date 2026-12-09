@@ -43,6 +43,9 @@ typedef struct {
 	bool connected;
 	bool trusted;
 	int rssi; // scan results only, 0 when unknown
+	// R1 fork 1.4.12: headphones or a speaker -- something this player sends
+	// sound to (A2DP sink, not a computer or a phone).
+	bool headphones;
 } bt_device_t;
 
 typedef enum {
@@ -117,6 +120,29 @@ bool bluetooth_rename(const char *mac, const char *name);
 
 // The outcome of the last action the user asked for, reported once.
 bt_op_t bluetooth_take_op_result(char *name_out, int name_size);
+
+// R1 fork 1.4.12: what the last device action was, and why a connection
+// failed when that is known -- read after bluetooth_take_op_result() reports
+// an outcome.
+typedef enum {
+	BT_OPKIND_OTHER = 0,
+	BT_OPKIND_PAIR,
+	BT_OPKIND_CONNECT,
+	BT_OPKIND_DISCONNECT,
+	BT_OPKIND_FORGET,
+} bt_opkind_t;
+bt_opkind_t bluetooth_last_op_kind(void);
+
+typedef enum {
+	BT_FAIL_NONE = 0,
+	BT_FAIL_OTHER,
+	BT_FAIL_UNREACHABLE, // off, out of range, or busy with another device
+} bt_fail_t;
+bt_fail_t bluetooth_last_failure(void);
+
+// True while a pair, connect, disconnect or forget is waiting or running, with
+// the name of the device it is about in `name_out`.
+bool bluetooth_op_busy_name(char *name_out, int name_size, bt_opkind_t *kind_out);
 
 // Puts the radio and its daemons down, in order, without opening or touching
 // the system bus. For the one moment that needs it: the boot of a player whose

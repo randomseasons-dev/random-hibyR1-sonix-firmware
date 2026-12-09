@@ -141,6 +141,10 @@ static wifi_op_t g_op = WIFI_OP_IDLE;
 static char g_op_ssid[WIFI_SSID_MAX];
 static wifi_fail_t g_fail = WIFI_FAIL_NONE;
 static wifi_opkind_t g_opkind = WIFI_OPKIND_CONNECT;
+// R1 fork 1.4.12: a join, a disconnect or a forget is waiting in the queue. A
+// sweep that is running cuts its waits short and skips its extra passes, so
+// what the user tapped starts at once instead of behind seconds of scanning.
+static volatile bool g_user_op_waiting;
 
 // Set when the user leaves or forgets a network, cleared as soon as the radio
 // reports a link again.
@@ -492,11 +496,18 @@ static void read_scan_results(char *buf, size_t size) {
 	wpa1("scan_results", buf, size);
 }
 
+// R1 fork 1.4.12: wpa_cli first, sys_server's file second. The file is
+// rewritten only when a scan is asked for, so right after a Forget it still
+// names the network as saved -- and a tap on that row then joined it with no
+// passphrase, which stored a secured network as an open one that could never
+// connect again. wpa_supplicant's own list is the truth.
 static void read_saved_networks(char *buf, size_t size) {
-	if (slurp(WIFI_NETWORK_FILE, buf, size) && strchr(buf, '\t')) {
+	if (wpa1("list_networks", buf, size) == 0 && strchr(buf, '\t')) {
 		return;
 	}
-	wpa1("list_networks", buf, size);
+	if (!slurp(WIFI_NETWORK_FILE, buf, size)) {
+		buf[0] = '\0';
+	}
 }
 
 static void read_status(char *buf, size_t size) {
@@ -671,6 +682,13 @@ static int refresh_networks(void) {
 	return scanned;
 }
 
+// A wait inside a sweep that ends early when the user has asked for something.
+static void scan_wait(int ms) {
+	for (int waited = 0; waited < ms && !g_user_op_waiting; waited += 100) {
+		sleep_ms(100);
+	}
+}
+
 // One sweep: asked for, given time to walk the channels, read back.
 static int scan_once(void) {
 	char reply[128];
@@ -683,11 +701,11 @@ static int scan_once(void) {
 		wpa1("scan", NULL, 0);
 	}
 
-	sleep_ms(SCAN_SETTLE_MS);
+	scan_wait(SCAN_SETTLE_MS);
 
 	// A second pass: sys_server dumps the results the moment it asks for the
 	// scan, so the first file is one sweep behind.
-	if (have_sysserver()) {
+	if (have_sysserver() && !g_user_op_waiting) {
 		snprintf(command, sizeof(command), "WIFI:SCAN:%s", WIFI_IFACE);
 		sysserver_request(command, reply, sizeof(reply));
 		sleep_ms(300);
@@ -700,7 +718,7 @@ static int scan_once(void) {
 // band the first read can be early -- so it gets one more before the page says
 // there is nothing around. Only when empty, so a normal scan costs the same.
 static void do_scan(void) {
-	if (scan_once() > 0) {
+	if (scan_once() > 0 || g_user_op_waiting) {
 		return;
 	}
 	pthread_mutex_lock(&lock);
@@ -927,11 +945,12 @@ static direct_result_t connect_direct(const char *ssid, const char *psk) {
 // GROUP_HANDSHAKE -- and the wait simply lets it. Only a supplicant that has
 // been sitting in DISCONNECTED or INACTIVE for ASSOC_PARKED_MS without moving
 // counts as one that has stopped trying.
-static bool wait_for_association(bool *saw_handshake) {
+static bool wait_for_association(const char *ssid, bool *saw_handshake) {
 	static char buf[2048];
 	char state[32];
 	char last[32] = "";
 	int parked_ms = 0;
+	bool handshake_seen = false;
 
 	if (saw_handshake) {
 		*saw_handshake = false;
@@ -953,8 +972,18 @@ static bool wait_for_association(bool *saw_handshake) {
 		}
 		// Reaching the four-way handshake means the access point was there and
 		// answered to this name: whatever goes wrong after it is the key.
-		if (saw_handshake && strcmp(state, "4WAY_HANDSHAKE") == 0) {
-			*saw_handshake = true;
+		if (strcmp(state, "4WAY_HANDSHAKE") == 0) {
+			handshake_seen = true;
+			if (saw_handshake) {
+				*saw_handshake = true;
+			}
+		}
+		// R1 fork 1.4.12: once the handshake has been seen, a network that
+		// wpa_supplicant has parked as TEMP-DISABLED was refused for its key.
+		// Said now, every two seconds, rather than after the whole wait.
+		if (handshake_seen && ssid && (elapsed / ASSOC_POLL_MS) % 4 == 3 && network_rejected(ssid)) {
+			printf("wifi: \"%s\" refused the passphrase; not waiting any longer\n", ssid);
+			return false;
 		}
 		if (strcmp(state, "DISCONNECTED") == 0 || strcmp(state, "INACTIVE") == 0) {
 			parked_ms += ASSOC_POLL_MS;
@@ -1002,6 +1031,42 @@ static bool text_is_shell_safe(const char *text) {
 	return text[0] && strpbrk(text, ":;&|<>()$`\\\"'*?[]#~!\n\t") == NULL;
 }
 
+// Whether joining `ssid` without a passphrase would be a mistake: the scan says
+// it is secured and wpa_supplicant has no key for it -- not saved at all, or
+// saved as an open network (key_mgmt NONE), which is what an older build left
+// behind after a Forget. Joining then stores or repeats an entry that can
+// never connect. When wpa_cli cannot tell, the join goes ahead as before.
+static bool network_needs_key(const char *ssid) {
+	bool secured = false;
+	bool seen = false;
+	pthread_mutex_lock(&lock);
+	for (int i = 0; i < g_network_count; i++) {
+		if (strcmp(g_networks[i].ssid, ssid) == 0) {
+			seen = g_networks[i].signal != 0;
+			secured = g_networks[i].secured;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	if (!seen || !secured) {
+		return false; // open, or not in the last sweep: nothing to go on
+	}
+
+	int id = saved_network_id(ssid);
+	if (id < 0) {
+		return true;
+	}
+	char id_text[16];
+	char out[128] = "";
+	snprintf(id_text, sizeof(id_text), "%d", id);
+	char *args[] = {(char *)"get_network", id_text, (char *)"key_mgmt"};
+	if (wpa(args, 3, out, sizeof(out)) != 0) {
+		return false;
+	}
+	out[strcspn(out, "\r\n")] = '\0';
+	return strcmp(out, "NONE") == 0;
+}
+
 static void do_connect(const char *ssid, const char *psk) {
 	bool sent = false;
 	bool has_psk = psk && psk[0];
@@ -1017,6 +1082,13 @@ static void do_connect(const char *ssid, const char *psk) {
 	if (has_psk && !psk_is_usable(psk)) {
 		printf("wifi: the passphrase is %d characters; WPA takes 8 to 63\n", (int)strlen(psk));
 		set_fail(WIFI_FAIL_WRONG_KEY);
+		set_op(WIFI_OP_FAILED, ssid);
+		return;
+	}
+
+	if (!has_psk && network_needs_key(ssid)) {
+		printf("wifi: \"%s\" is secured and has no passphrase here; asking for it\n", ssid);
+		set_fail(WIFI_FAIL_NEEDS_KEY);
 		set_op(WIFI_OP_FAILED, ssid);
 		return;
 	}
@@ -1080,7 +1152,7 @@ static void do_connect(const char *ssid, const char *psk) {
 	}
 
 	bool handshake = false;
-	bool associated = wait_for_association(&handshake);
+	bool associated = wait_for_association(ssid, &handshake);
 	if (associated) {
 		request_dhcp();
 	} else {
@@ -1091,7 +1163,11 @@ static void do_connect(const char *ssid, const char *psk) {
 		// matched and the radio answered. The second is what catches the case
 		// where the supplicant is still retrying when the wait runs out and has
 		// not given up on the network yet.
-		set_fail(has_psk && (handshake || network_rejected(ssid)) ? WIFI_FAIL_WRONG_KEY : WIFI_FAIL_OTHER);
+		//
+		// R1 fork 1.4.12: a saved network joined with its stored key counts
+		// too -- a key that has changed on the router is a wrong key all the
+		// same, and the page then asks for the new one.
+		set_fail(handshake || network_rejected(ssid) ? WIFI_FAIL_WRONG_KEY : WIFI_FAIL_OTHER);
 		printf("wifi: \"%s\" did not join (%s)\n", ssid,
 			   wifi_last_failure() == WIFI_FAIL_WRONG_KEY ? "wrong passphrase" : "no answer");
 	}
@@ -1298,6 +1374,47 @@ static void post_job(const job_t *job) {
 	pthread_mutex_unlock(&lock);
 }
 
+static bool is_user_job(job_type_t type) {
+	return type == JOB_CONNECT || type == JOB_DISCONNECT || type == JOB_FORGET;
+}
+
+// Whether a join, a disconnect or a forget is still in the queue. With the lock.
+static bool queue_has_user_job(void) {
+	for (int i = 0; i < queue_count; i++) {
+		if (is_user_job(queue[(queue_head + i) % JOB_QUEUE_LEN].type)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// R1 fork 1.4.12: what the user tapped goes ahead of any sweep still waiting
+// in the queue, and a sweep already running cuts itself short.
+static void post_user_job(const job_t *job) {
+	pthread_mutex_lock(&lock);
+	g_user_op_waiting = true;
+	int kept = 0;
+	bool dropped = false;
+	job_t keep[JOB_QUEUE_LEN];
+	for (int i = 0; i < queue_count; i++) {
+		const job_t *queued = &queue[(queue_head + i) % JOB_QUEUE_LEN];
+		if (queued->type == JOB_SCAN) {
+			dropped = true;
+			continue;
+		}
+		keep[kept++] = *queued;
+	}
+	for (int i = 0; i < kept; i++) {
+		queue[(queue_head + i) % JOB_QUEUE_LEN] = keep[i];
+	}
+	queue_count = kept;
+	if (dropped) {
+		g_scanning = false; // the sweep it stood for will not run
+	}
+	pthread_mutex_unlock(&lock);
+	post_job(job);
+}
+
 static void *wifi_worker(void *arg) {
 	(void)arg;
 	thread_be_background("wifi");
@@ -1320,6 +1437,10 @@ static void *wifi_worker(void *arg) {
 												 : (power_screen_is_on() ? STATUS_POLL_MS : STATUS_POLL_STANDBY_MS));
 			pthread_cond_timedwait(&wake, &lock, &deadline);
 			have_job = take_job(&job);
+		}
+		if (have_job) {
+			// Still set while another tapped action waits behind this one.
+			g_user_op_waiting = queue_has_user_job();
 		}
 		bool enabled = g_enabled;
 		pthread_mutex_unlock(&lock);
@@ -1351,16 +1472,24 @@ static void *wifi_worker(void *arg) {
 				break;
 
 			case JOB_CONNECT:
+				// The result is reported as what this job was, even when
+				// another action was tapped while it waited.
+				set_opkind(WIFI_OPKIND_CONNECT);
+				set_op(WIFI_OP_BUSY, job.arg_a);
 				do_connect(job.arg_a, job.arg_b);
 				poll_status();
 				break;
 
 			case JOB_DISCONNECT:
+				set_opkind(WIFI_OPKIND_DISCONNECT);
+				set_op(WIFI_OP_BUSY, NULL);
 				do_disconnect();
 				poll_status();
 				break;
 
 			case JOB_FORGET:
+				set_opkind(WIFI_OPKIND_FORGET);
+				set_op(WIFI_OP_BUSY, job.arg_a);
 				do_forget(job.arg_a);
 				poll_status();
 				break;
@@ -1560,7 +1689,7 @@ void wifi_connect(const char *ssid, const char *psk) {
 	job_t job = {.type = JOB_CONNECT};
 	snprintf(job.arg_a, sizeof(job.arg_a), "%s", ssid);
 	snprintf(job.arg_b, sizeof(job.arg_b), "%s", psk ? psk : "");
-	post_job(&job);
+	post_user_job(&job);
 }
 
 void wifi_disconnect(void) {
@@ -1570,7 +1699,7 @@ void wifi_disconnect(void) {
 	set_op(WIFI_OP_BUSY, NULL);
 
 	job_t job = {.type = JOB_DISCONNECT};
-	post_job(&job);
+	post_user_job(&job);
 }
 
 void wifi_forget(const char *ssid) {
@@ -1582,7 +1711,7 @@ void wifi_forget(const char *ssid) {
 
 	job_t job = {.type = JOB_FORGET};
 	snprintf(job.arg_a, sizeof(job.arg_a), "%s", ssid);
-	post_job(&job);
+	post_user_job(&job);
 }
 
 wifi_op_t wifi_take_op_result(char *ssid_out, int ssid_size) {
@@ -1600,9 +1729,19 @@ wifi_op_t wifi_take_op_result(char *ssid_out, int ssid_size) {
 
 bool wifi_op_running(void) {
 	pthread_mutex_lock(&lock);
-	bool running = g_op == WIFI_OP_BUSY;
+	bool running = g_op == WIFI_OP_BUSY || queue_has_user_job();
 	pthread_mutex_unlock(&lock);
 	return running;
+}
+
+bool wifi_op_busy_ssid(char *ssid_out, int ssid_size) {
+	pthread_mutex_lock(&lock);
+	bool busy = g_op == WIFI_OP_BUSY;
+	if (ssid_out && ssid_size > 0) {
+		snprintf(ssid_out, (size_t)ssid_size, "%s", busy ? g_op_ssid : "");
+	}
+	pthread_mutex_unlock(&lock);
+	return busy;
 }
 
 wifi_fail_t wifi_last_failure(void) {

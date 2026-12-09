@@ -187,6 +187,19 @@ static void refresh_status_label(void) {
 		return;
 	}
 
+	// R1 fork 1.4.12: from the tap until the outcome, the line says what is
+	// being done, instead of nothing until a toast at the end.
+	char op_name[BT_NAME_MAX];
+	bt_opkind_t kind;
+	if (bluetooth_op_busy_name(op_name, sizeof(op_name), &kind)) {
+		const char *tag = kind == BT_OPKIND_DISCONNECT ? "bt_disconnecting_from"
+						  : kind == BT_OPKIND_FORGET   ? "bt_forgetting"
+						  : kind == BT_OPKIND_PAIR	   ? "bt_pairing_with"
+													   : "bt_connecting_to";
+		lv_label_set_text_fmt(status_label, tr(tag), op_name[0] ? op_name : "");
+		return;
+	}
+
 	// Once the radio is up the lists already say which devices exist and which
 	// one is connected, so this line only reports the local visible name.
 	if (bluetooth_get_enabled()) {
@@ -200,22 +213,57 @@ static void refresh_status_label(void) {
 // Actions
 // ---------------------------------------------------------------------------
 
+// R1 fork 1.4.12: whether `mac` is headphones or a speaker, from the lists.
+static bool is_headphones(const char *mac) {
+	bt_device_t devices[BT_MAX_DEVICES];
+	int count = bluetooth_get_paired(devices, BT_MAX_DEVICES);
+	for (int i = 0; i < count; i++) {
+		if (strcmp(devices[i].mac, mac) == 0) {
+			return devices[i].headphones;
+		}
+	}
+	count = bluetooth_get_found(devices, BT_MAX_DEVICES);
+	for (int i = 0; i < count; i++) {
+		if (strcmp(devices[i].mac, mac) == 0) {
+			return devices[i].headphones;
+		}
+	}
+	return false;
+}
+
+// Bluetooth DAC off first when headphones are about to be connected: with it
+// on, the player also announces itself as a speaker and many headphones turn
+// the connection down. It stays off; the user turns it on again.
+static void dac_off_for(const char *mac) {
+	if (is_headphones(mac) && btreceiverpanel_turn_off()) {
+		toast_plain("bt_dac_turned_off");
+	}
+}
+
+static void start_connect(const char *mac) {
+	last_action = ACTION_CONNECT;
+	dac_off_for(mac);
+	bluetooth_connect(mac);
+	refresh_status_label();
+}
+
 static void connect_action(void *user) {
 	(void)user;
-	last_action = ACTION_CONNECT;
-	bluetooth_connect(menu_mac);
+	start_connect(menu_mac);
 }
 
 static void disconnect_action(void *user) {
 	(void)user;
 	last_action = ACTION_DISCONNECT;
 	bluetooth_disconnect(menu_mac);
+	refresh_status_label();
 }
 
 static void forget_action(void *user) {
 	(void)user;
 	last_action = ACTION_FORGET;
 	bluetooth_forget(menu_mac);
+	refresh_status_label();
 }
 
 // ---------------------------------------------------------------------------
@@ -378,8 +426,7 @@ static void paired_row_clicked_cb(lv_event_t *e) {
 	if (lv_obj_get_user_data(row) != NULL) {
 		show_device_menu(row, true);
 	} else {
-		last_action = ACTION_CONNECT;
-		bluetooth_connect(mac);
+		start_connect(mac);
 	}
 }
 
@@ -430,6 +477,7 @@ static void found_row_clicked_cb(lv_event_t *e) {
 		}
 	}
 
+	dac_off_for(mac);
 	bluetooth_pair(mac);
 	pairing_watch_start(mac, name);
 }
@@ -763,17 +811,22 @@ static void poll_cb(lv_timer_t *timer) {
 	}
 
 	char name[BT_NAME_MAX];
+	// R1 fork 1.4.12: the outcome is reported as the action the worker ran,
+	// not as whichever was tapped last.
 	switch (bluetooth_take_op_result(name, sizeof(name))) {
 	case BT_OP_OK:
-		switch (last_action) {
-		case ACTION_CONNECT:
+		switch (bluetooth_last_op_kind()) {
+		case BT_OPKIND_CONNECT:
+		case BT_OPKIND_PAIR:
 			toast_success("bt_device_connected");
 			break;
-		case ACTION_DISCONNECT:
+		case BT_OPKIND_DISCONNECT:
 			toast_success("bt_device_disconnected");
 			break;
-		case ACTION_FORGET:
-			toast_success("bt_device_removed");
+		case BT_OPKIND_FORGET:
+			// It still remembers this player: pairing again needs it in
+			// pairing mode, which nobody guesses.
+			toast_success("bt_device_removed_pairing_mode");
 			break;
 		default:
 			toast_success("done");
@@ -781,10 +834,29 @@ static void poll_cb(lv_timer_t *timer) {
 		}
 		last_action = ACTION_NONE;
 		topbar_refresh_radios();
+		refresh_status_label();
 		break;
 	case BT_OP_FAILED:
 		last_action = ACTION_NONE;
-		gui_notify_popup("bt_connect_failed");
+		switch (bluetooth_last_op_kind()) {
+		case BT_OPKIND_FORGET:
+			gui_notify_popup("bt_forget_failed");
+			break;
+		case BT_OPKIND_DISCONNECT:
+			gui_notify_popup("bt_disconnect_failed");
+			break;
+		case BT_OPKIND_CONNECT:
+		case BT_OPKIND_PAIR:
+			gui_notify_popup(bluetooth_last_failure() == BT_FAIL_UNREACHABLE ? "bt_connect_unreachable"
+																			 : "bt_connect_failed");
+			break;
+		default:
+			// A codec change: the one that did not take is left out of the
+			// list from now on, until the device connects again.
+			gui_notify_popup("bt_codec_failed");
+			break;
+		}
+		refresh_status_label();
 		break;
 	default:
 		break;

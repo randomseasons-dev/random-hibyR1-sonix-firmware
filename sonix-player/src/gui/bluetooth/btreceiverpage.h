@@ -31,4 +31,10 @@ void btreceiverpanel_exit(void);
 // True while the receiver's switch is on.
 bool btreceiverpanel_on(void);
 
+// R1 fork 1.4.12: turns Bluetooth DAC off the way its switch does, before
+// headphones are connected (the two cannot run together, and with DAC on the
+// player also announces itself as a speaker, which headphones refuse). True
+// when it was on.
+bool btreceiverpanel_turn_off(void);
+
 #endif /* BTRECEIVERPAGE_H */

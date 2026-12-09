@@ -161,6 +161,30 @@ static void refresh_status_label(void) {
 		return;
 	}
 
+	// R1 fork 1.4.12: from the moment a network is tapped, the line says what
+	// is happening, instead of nothing until the supplicant reports CONNECTING.
+	char op_ssid[WIFI_SSID_MAX];
+	if (wifi_op_busy_ssid(op_ssid, sizeof(op_ssid))) {
+		switch (wifi_last_op_kind()) {
+		case WIFI_OPKIND_FORGET:
+			lv_label_set_text(status_label, tr("wifi_forgetting"));
+			break;
+		case WIFI_OPKIND_DISCONNECT:
+			lv_label_set_text(status_label, tr("wifi_disconnecting"));
+			break;
+		case WIFI_OPKIND_CONNECT:
+		default:
+			if (op_ssid[0]) {
+				lv_label_set_text_fmt(status_label, tr("wifi_connecting_to"), op_ssid);
+			} else {
+				lv_label_set_text(status_label, tr("connecting"));
+			}
+			break;
+		}
+		lv_obj_set_hidden(status_label, false);
+		return;
+	}
+
 	wifi_status_t status;
 	wifi_get_status(&status);
 
@@ -223,16 +247,19 @@ static void details_action(void *user) {
 static void connect_action(void *user) {
 	(void)user;
 	wifi_connect(menu_ssid, NULL);
+	refresh_status_label();
 }
 
 static void disconnect_action(void *user) {
 	(void)user;
 	wifi_disconnect();
+	refresh_status_label();
 }
 
 static void forget_action(void *user) {
 	(void)user;
 	wifi_forget(menu_ssid);
+	refresh_status_label();
 }
 
 static void password_accept_cb(lv_event_t *e) {
@@ -309,6 +336,7 @@ static void row_clicked_cb(lv_event_t *e) {
 	}
 	if (saved || !secured) {
 		wifi_connect(ssid, NULL);
+		refresh_status_label();
 		return;
 	}
 	ask_for_password(ssid);
@@ -663,6 +691,16 @@ static void poll_cb(lv_timer_t *timer) {
 		topbar_refresh_radios();
 		break;
 	case WIFI_OP_FAILED:
+		// R1 fork 1.4.12: the message names what failed. A forget or a
+		// disconnect is not a connection.
+		if (wifi_last_op_kind() == WIFI_OPKIND_FORGET) {
+			toast_error("wifi_forget_failed");
+			break;
+		}
+		if (wifi_last_op_kind() == WIFI_OPKIND_DISCONNECT) {
+			toast_error("wifi_disconnect_failed");
+			break;
+		}
 		// A passphrase the access point turned down is the one failure the user
 		// can do something about, so it says so and hands the keyboard back
 		// with that network's name on it. Without this a saved network with a
@@ -671,6 +709,12 @@ static void poll_cb(lv_timer_t *timer) {
 		// reads as an offer to type it again.
 		if (wifi_last_failure() == WIFI_FAIL_WRONG_KEY) {
 			toast_error("wifi_incorrect_password");
+			if (ssid[0]) {
+				ask_for_password(ssid);
+			}
+		} else if (wifi_last_failure() == WIFI_FAIL_NEEDS_KEY) {
+			// Secured, and nothing stored to join it with: straight to the
+			// keyboard, which is the answer, rather than a failure message.
 			if (ssid[0]) {
 				ask_for_password(ssid);
 			}

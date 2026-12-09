@@ -36,6 +36,7 @@
 #include "src/system/device/clock.h"
 #include "src/system/device/chargescreen.h"
 #include "src/system/device/factoryreset.h"
+#include "src/system/core/cacheclean.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/led.h"
@@ -2107,6 +2108,9 @@ int main(int argc, char **argv) {
 	// Artwork thumbnails are kept on the card, next to the music, so that
 	// browsing a library only ever decodes each cover once -- the same trick
 	// the stock player uses with its own .hiby/.../cache folder.
+	// R1 fork 1.4.12: once after a firmware update the throw-away caches go,
+	// before anything opens them. The music library is not one of them.
+	cacheclean_after_update(gui_cfg.sd_root_path);
 	cover_set_cache_dir(gui_cfg.sd_root_path);
 
 	// The shapes of tracks, for the player's alternative layout. The worker

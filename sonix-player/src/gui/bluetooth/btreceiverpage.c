@@ -93,9 +93,13 @@ static void refresh(void) {
 		lv_label_set_text(device_label, source ? name : "");
 		lv_label_set_text(format_label, "");
 		// R1 fork 1.4.6: held back while this player plays its own music.
-		lv_label_set_text(status_label, source && btreceiver_held() ? tr("btreceiver_held_note")
-										: source					 ? tr("btreceiver_connecting")
-																	 : tr("btreceiver_no_source_note"));
+		if (!source) {
+			// R1 fork 1.4.12: the name to look for, which is the whole of what
+			// someone at a computer needs to know.
+			lv_label_set_text_fmt(status_label, tr("btreceiver_look_for"), bluetooth_local_name());
+		} else {
+			lv_label_set_text(status_label, btreceiver_held() ? tr("btreceiver_held_note") : tr("btreceiver_connecting"));
+		}
 		return;
 	}
 
@@ -349,6 +353,17 @@ void btreceiverpanel_exit(void) {
 }
 
 bool btreceiverpanel_on(void) { return bluetooth_receiver_profile_on(); }
+
+bool btreceiverpanel_turn_off(void) {
+	if (!bluetooth_receiver_profile_on()) {
+		return false;
+	}
+	receiver_off();
+	if (rx_switch) {
+		refresh();
+	}
+	return true;
+}
 
 void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	(void)cfg;

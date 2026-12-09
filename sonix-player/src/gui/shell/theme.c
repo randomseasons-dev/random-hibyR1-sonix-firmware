@@ -354,6 +354,8 @@ void theme_set_dark(bool dark) {
 	theme_toggle();
 }
 
+static void refresh_all(void);
+
 int theme_get_palette(void) { return palette_index; }
 
 void theme_set_palette(int index) {

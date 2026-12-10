@@ -574,7 +574,7 @@ static void show_boot_logo(int percent) {
 	if (!was_on) {
 		unblank();
 	}
-	if (!bootlogo_show_now(config_get_bool("ui", "dark_theme", true), (int)config_get_int("ui", "accent", 0))) {
+	if (!bootlogo_show_now(config_get_bool("ui", "dark_theme", true), (int)config_get_int("ui", "accent", 3))) {
 		show_battery(percent);
 	}
 	if (!was_on) {

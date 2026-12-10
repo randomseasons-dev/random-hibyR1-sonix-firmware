@@ -18,6 +18,7 @@
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/settings/artistexceptions.h"
 #include "src/gui/settings/lastfmsettings.h"
+#include "src/system/lastfm/lastfm.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -1905,8 +1906,13 @@ void musicsettings_init(gui_config_t *cfg) {
 
 	// NOTE: last.fm settings won't be available by default because the default Sonix player does not come with the API keys for it.
 	// TODO: once a plugin system is implemented, remove last.fm from the stock player, and package it as a plugin instead.
-	// lastfmsettings_init(cfg);
-	// settingsrow_add(container, "lastfm", NULL, switch_screen_cb, lastfmsettings_screen());
+	// R1 fork 1.5.3: Last.fm is back (QR sign-in, upstream 1.3.4). The row only
+	// shows when the build carries a Last.fm API key; without one the feature
+	// cannot work and a row that only says "Unavailable" helps nobody.
+	lastfmsettings_init(cfg);
+	if (lastfm_available()) {
+		settingsrow_add(container, "lastfm", NULL, switch_screen_cb, lastfmsettings_screen());
+	}
 
 	settingsrow_heading(container, "musicsettings_section_playback");
 	build_playback_page(cfg);

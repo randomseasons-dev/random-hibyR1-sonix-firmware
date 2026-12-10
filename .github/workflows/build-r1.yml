@@ -119,5 +119,6 @@ jobs:
             sonix-packer/r1.upt
             sonix-packer/packer.log
             sonix-player/sonix_player
+            sonix-player/sonix_player_debug
           if-no-files-found: error
           retention-days: 30

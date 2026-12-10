@@ -110,6 +110,8 @@ static void refresh_sonixlink_icon(void);
 // left of it, with a dot in the middle that blinks once a second while it
 // counts. A tap on it opens the countdown.
 static lv_obj_t *countdown_ring;
+// R1 fork 1.5.3: shown while the control centre keeps the screen on.
+static lv_obj_t *screen_on_icon;
 static lv_obj_t *countdown_dot;
 #define COUNTDOWN_RING 24
 static lv_obj_t *clock_label;
@@ -675,6 +677,15 @@ static void jack_timer_cb(lv_timer_t *timer) {
 	clockapps_tick();
 	refresh_countdown_ring();
 
+	// R1 fork 1.5.3: the screen-on eye. A flag read, and a change only when
+	// it differs.
+	if (screen_on_icon) {
+		bool show = power_screen_always_on();
+		if (lv_obj_has_flag(screen_on_icon, LV_OBJ_FLAG_HIDDEN) == show) {
+			lv_obj_set_hidden(screen_on_icon, !show);
+		}
+	}
+
 	refresh_headphone_icon();
 
 	// The charger, on the same beat and for the same reason as the jacks: it is
@@ -1066,6 +1077,14 @@ void topbar_init(gui_config_t *cfg) {
 	// The radios come first in the group and so sit leftmost: wifi, then
 	// bluetooth (R1 fork 1.5.2: wifi first), then the charge percentage and the
 	// battery. Both start hidden; topbar_refresh_radios() decides what is shown.
+	// R1 fork 1.5.3: the eye, left of the radios, while the screen is kept on.
+	// Here and not on the left: the left half is full when everything there
+	// shows at once.
+	screen_on_icon = lv_image_create(container_right);
+	lv_image_set_src(screen_on_icon, &icon_eye);
+	lv_obj_add_style(screen_on_icon, &theme_style_icon, 0);
+	lv_obj_set_hidden(screen_on_icon, !power_screen_always_on());
+
 	wifi_icon = lv_image_create(container_right);
 	lv_image_set_src(wifi_icon, &icon_wifi_max);
 	lv_obj_add_style(wifi_icon, &theme_style_icon, 0);

@@ -7,7 +7,6 @@
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/wireless/dlna.h"
 #include "src/gui/shell/gridpage.h"
-#include "src/gui/library/filespage.h"
 #include "src/gui/wireless/sonixlink.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
@@ -17,18 +16,16 @@
 lv_obj_t *wireless_screen;
 
 void wireless_init(gui_config_t *cfg) {
+	// R1 fork 1.5.3: in this order. Wi-Fi transfer is back here, the same page
+	// the File Manager's transfer button opens; the File Manager itself is on
+	// the More page again.
 	const grid_entry_t entries[] = {
 		{"wi_fi", &icon_menu_wifi_settings, &wifisettings_screen, NULL},
 		{"bluetooth", &icon_menu_bluetooth, &btsettings_screen, NULL},
-		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
-		// R1 fork: Wi-Fi transfer and SonixLink are removed.
-		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
-		// R1 fork 1.4.10: the USB DAC lives with the other connections.
+		{"wifitransfer_title", &icon_menu_wifi_transfer, &wifitransfer_screen, NULL},
 		{"dac_wired", &icon_menu_dac, &dacpage_screen, NULL},
-		// R1 fork 1.5.2: the File Manager, with its Wi-Fi transfer, lives here
-		// now (it was on the More page). An action: the listing is read on the
-		// way in.
-		{"file_explorer", &icon_menu_file_explorer, NULL, filespage_open},
+		{"airplay", &icon_menu_airplay, &airplay_screen, NULL},
+		{"dlna", &icon_menu_dlna, &dlna_screen, NULL},
 	};
 
 	// Two columns and three rows' worth of tile, like the Music section, so a

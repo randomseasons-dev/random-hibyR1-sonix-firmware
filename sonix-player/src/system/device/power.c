@@ -1922,7 +1922,7 @@ void power_init(const power_config_t *cfg, lv_display_t *disp) {
 	// matching the stock binary's standby.
 	// [power] standby_mem = 0 disables it; standby_mem_seconds sets the wait.
 	g_mem_enabled = g_cfg.power_state_path && config_get_int("power", "standby_mem", 1) != 0;
-	long mem_secs = config_get_int("power", "standby_mem_seconds", 60);
+	long mem_secs = config_get_int("power", "standby_mem_seconds", 300); // R1 fork 1.5.3: 5 min default
 	g_mem_instant_wakes_max = (int)config_get_int("power", "standby_mem_max_instant", 2);
 	if (g_mem_instant_wakes_max < 1) {
 		g_mem_instant_wakes_max = 1;

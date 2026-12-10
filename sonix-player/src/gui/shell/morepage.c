@@ -7,6 +7,7 @@
 #include "src/gui/ebook/ebookpage.h"
 #include "src/gui/flappybird/flappybird.h"
 #include "src/gui/gearboy/gearboypage.h"
+#include "src/gui/library/filespage.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
@@ -14,15 +15,8 @@
 lv_obj_t *morepage_screen;
 
 void morepage_init(gui_config_t *cfg) {
-	// R1 fork 1.5.2: in this order. The File Manager moved to Connection.
+	// R1 fork 1.5.3: in this order. The File Manager is back here.
 	const grid_entry_t entries[] = {
-		{"stopwatch", &icon_menu_stopwatch, &stopwatchpage_screen, NULL},
-		{"countdown", &icon_menu_countdown, &countdownpage_screen, NULL},
-		{"metronome", &icon_menu_metronome, &metronomepage_screen, NULL},
-		// An action rather than a screen: the shelf reads the Ebook folder again
-		// every time it is opened, so a book copied onto the card turns up
-		// without a restart.
-		{"books", &icon_menu_books, NULL, ebookpage_open},
 #if GB_CORE
 		// The Game Boy emulator. Present only when the binary was built with
 		// GB=1 (see the Makefile).
@@ -30,6 +24,15 @@ void morepage_init(gui_config_t *cfg) {
 #endif
 		// An action: the artwork is read from the resource tree on the way in.
 		{"flappy_bird", &icon_menu_flappy_bird, NULL, flappybird_open},
+		// An action: the listing is read on the way in.
+		{"file_explorer", &icon_menu_file_explorer, NULL, filespage_open},
+		// An action rather than a screen: the shelf reads the Ebook folder again
+		// every time it is opened, so a book copied onto the card turns up
+		// without a restart.
+		{"books", &icon_menu_books, NULL, ebookpage_open},
+		{"stopwatch", &icon_menu_stopwatch, &stopwatchpage_screen, NULL},
+		{"countdown", &icon_menu_countdown, &countdownpage_screen, NULL},
+		{"metronome", &icon_menu_metronome, &metronomepage_screen, NULL},
 	};
 
 	// Two columns by three rows, like the Music and Wireless pages, so a tile

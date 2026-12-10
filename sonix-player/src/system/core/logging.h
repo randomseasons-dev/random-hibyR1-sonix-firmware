@@ -91,4 +91,10 @@ void logging_child_stdio(void);
 // log, as "kernel:" lines. Call about once a second, from one thread.
 void logging_follow_kernel(void);
 
+// R1 fork 1.5.3: the last 64 KB printed are also kept in memory, whether or not
+// the log goes to the card, so a freeze can be reported after the fact. Writes
+// them to `path` (replacing it), oldest first. Call from any thread; it copies
+// under a short lock and writes outside it. False when the file cannot be made.
+bool logging_save_recent(const char *path);
+
 #endif /* LOGGING_H */

@@ -120,6 +120,9 @@ static int parse_list(const char *text, music_tile_t *list) {
 	return n;
 }
 
+static void list_remove(music_tile_t *list, int *n, music_tile_t tile);
+static void list_insert(music_tile_t *list, int *n, music_tile_t tile, int position);
+
 static void order_load(void) {
 	if (order_loaded) {
 		return;
@@ -134,6 +137,12 @@ static void order_load(void) {
 		if (!listed(in_use, in_use_n, (music_tile_t)i) && !listed(hidden, hidden_n, (music_tile_t)i)) {
 			in_use[in_use_n++] = (music_tile_t)i;
 		}
+	}
+	// R1 fork 1.5.3: All tracks cannot be hidden. One hidden by an older
+	// build comes back, at the top.
+	if (listed(hidden, hidden_n, MUSIC_TILE_ALL)) {
+		list_remove(hidden, &hidden_n, MUSIC_TILE_ALL);
+		list_insert(in_use, &in_use_n, MUSIC_TILE_ALL, 0);
 	}
 	if (in_use_n == 0 && hidden_n > 0) {
 		in_use[in_use_n++] = hidden[--hidden_n]; // never an empty page
@@ -217,6 +226,10 @@ void music_tiles_move_in_use(music_tile_t tile, int position) {
 bool music_tiles_move_hidden(music_tile_t tile, int position) {
 	order_load();
 	if (tile < 0 || tile >= MUSIC_TILE_COUNT) {
+		return false;
+	}
+	// R1 fork 1.5.3: All tracks always stays on the page.
+	if (tile == MUSIC_TILE_ALL) {
 		return false;
 	}
 	// The last tile in use stays: a Music page with nothing on it has no way

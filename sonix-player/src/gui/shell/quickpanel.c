@@ -170,6 +170,21 @@ static const char *const button_tag[QP_BTN_COUNT] = {
 	[QP_BTN_COUNTDOWN] = "countdown",
 };
 
+// R1 fork 1.5.3: a tap that switches something with no page or popup of its
+// own says what it did: "EQ on", "Fade off". The screen-on switch and gain
+// have their own words.
+static void announce(quickpanel_button_t button, bool on) {
+	char text[128];
+	if (button == QP_BTN_ALWAYS_ON) {
+		snprintf(text, sizeof(text), "%s", tr(on ? "quickpanel_screen_kept_on" : "quickpanel_screen_not_kept_on"));
+	} else if (button == QP_BTN_GAIN) {
+		snprintf(text, sizeof(text), "%s", tr(on ? "quickpanel_high_gain_on" : "quickpanel_high_gain_off"));
+	} else {
+		snprintf(text, sizeof(text), tr(on ? "quickpanel_state_on" : "quickpanel_state_off"), tr(button_tag[button]));
+	}
+	toast_plain(text);
+}
+
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty
 static uint8_t hidden[QP_BTN_COUNT]; // the buttons that are not in the grid
 static uint8_t hidden_n;
@@ -1811,6 +1826,7 @@ static void wifi_clicked_cb(lv_event_t *e) {
 	}
 	wifi_set_enabled(!wifi_get_enabled());
 	toggled();
+	announce(QP_BTN_WIFI, wifi_get_enabled());
 	topbar_refresh_radios();
 }
 
@@ -1825,6 +1841,7 @@ static void bt_clicked_cb(lv_event_t *e) {
 	}
 	bluetooth_set_enabled(!bluetooth_get_enabled());
 	toggled();
+	announce(QP_BTN_BLUETOOTH, bluetooth_get_enabled());
 	topbar_refresh_radios();
 }
 
@@ -1877,6 +1894,7 @@ static void airplay_clicked_cb(lv_event_t *e) {
 
 	airplay_set_enabled(want);
 	toggled();
+	announce(QP_BTN_AIRPLAY, want);
 }
 
 // Bit-perfect holds the effects off (musicsettings.c) and their buttons are
@@ -1900,6 +1918,7 @@ static void mseb_clicked_cb(lv_event_t *e) {
 	}
 	musicsettings_set_mseb_enabled(!mseb_get_enabled());
 	toggled();
+	announce(QP_BTN_MSEB, mseb_get_enabled());
 }
 
 static void eq_clicked_cb(lv_event_t *e) {
@@ -1913,6 +1932,7 @@ static void eq_clicked_cb(lv_event_t *e) {
 	}
 	musicsettings_set_eq_enabled(!eq_get_enabled());
 	toggled();
+	announce(QP_BTN_EQ, eq_get_enabled());
 }
 
 static void fade_clicked_cb(lv_event_t *e) {
@@ -1926,6 +1946,7 @@ static void fade_clicked_cb(lv_event_t *e) {
 	}
 	musicsettings_set_fade_enabled(!musicsettings_fade_enabled());
 	toggled();
+	announce(QP_BTN_FADE, musicsettings_fade_enabled());
 }
 
 // SonixLink, same contract as the radios: a tap switches the server on or off,
@@ -1948,6 +1969,7 @@ static void sonixlink_clicked_cb(lv_event_t *e) {
 
 	sonixlink_set_enabled(want);
 	toggled();
+	announce(QP_BTN_SONIXLINK, want);
 }
 
 // ---------------------------------------------------------------------------
@@ -1983,6 +2005,10 @@ static void sleep_timer_clicked(sleeptimer_kind_t kind) {
 		return;
 	}
 	toggled();
+	announce(kind == SLEEPTIMER_MUSIC		? QP_BTN_SLEEP_MUSIC
+			 : kind == SLEEPTIMER_AUDIOBOOK ? QP_BTN_SLEEP_AUDIOBOOK
+											: QP_BTN_SLEEP_PODCAST,
+			 sleeptimer_enabled(kind));
 }
 
 static void sleep_music_clicked_cb(lv_event_t *e) {
@@ -2225,6 +2251,7 @@ static void dlna_clicked_cb(lv_event_t *e) {
 
 	dlna_set_enabled(want);
 	toggled();
+	announce(QP_BTN_DLNA, want);
 }
 
 // Wi-Fi transfer. The server lives only as long as its page is open (see
@@ -2241,6 +2268,7 @@ static void wifi_transfer_clicked_cb(lv_event_t *e) {
 	if (wifitransfer_get_enabled()) {
 		wifitransfer_page_stop();
 		toggled();
+		announce(QP_BTN_WIFI_TRANSFER, false);
 		return;
 	}
 	if (!wifitransfer_available()) {
@@ -2275,6 +2303,7 @@ static void peq_clicked_cb(lv_event_t *e) {
 	}
 	peq_set_enabled(!peq_get_enabled());
 	toggled();
+	announce(QP_BTN_PEQ, peq_get_enabled());
 }
 
 // Gapless, the switch on the fade and gapless page: a tap flips it, a hold
@@ -2287,6 +2316,7 @@ static void gapless_clicked_cb(lv_event_t *e) {
 	}
 	musicsettings_set_gapless_enabled(!musicsettings_gapless_enabled());
 	toggled();
+	announce(QP_BTN_GAPLESS, musicsettings_gapless_enabled());
 }
 
 static void gapless_page_cb(lv_event_t *e) {
@@ -2303,6 +2333,7 @@ static void always_on_clicked_cb(lv_event_t *e) {
 	}
 	power_set_screen_always_on(!power_screen_always_on());
 	toggled();
+	announce(QP_BTN_ALWAYS_ON, power_screen_always_on());
 }
 
 static void shuffle_songs_clicked_cb(lv_event_t *e) {
@@ -2313,6 +2344,7 @@ static void shuffle_songs_clicked_cb(lv_event_t *e) {
 	}
 	device_state_set_shuffle_inside(!device_state_shuffle_inside());
 	toggled();
+	announce(QP_BTN_SHUFFLE_SONGS, device_state_shuffle_inside());
 }
 
 static void shuffle_albums_clicked_cb(lv_event_t *e) {
@@ -2323,6 +2355,7 @@ static void shuffle_albums_clicked_cb(lv_event_t *e) {
 	}
 	device_state_set_shuffle_albums(!device_state_shuffle_albums());
 	toggled();
+	announce(QP_BTN_SHUFFLE_ALBUMS, device_state_shuffle_albums());
 }
 
 static void gain_clicked_cb(lv_event_t *e) {
@@ -2333,6 +2366,7 @@ static void gain_clicked_cb(lv_event_t *e) {
 	}
 	musicsettings_set_high_gain(!musicsettings_high_gain());
 	toggled();
+	announce(QP_BTN_GAIN, musicsettings_high_gain());
 }
 
 static void open_page(lv_obj_t *screen) {

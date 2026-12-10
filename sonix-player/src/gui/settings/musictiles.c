@@ -193,7 +193,7 @@ static void drop(int index, target_t t) {
 	if (t.in_use) {
 		music_tiles_move_in_use(row_button[index], at);
 	} else if (!music_tiles_move_hidden(row_button[index], at)) {
-		toast_error("musictiles_keep_one");
+		toast_error(row_button[index] == MUSIC_TILE_ALL ? "musictiles_all_stays" : "musictiles_keep_one");
 	}
 }
 

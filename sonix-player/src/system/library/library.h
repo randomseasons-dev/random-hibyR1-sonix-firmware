@@ -801,7 +801,9 @@ typedef struct {
 	long plays;
 } library_stat_row_t;
 
-int library_stats_top(library_stat_t kind, library_stat_row_t *out, int max);
-bool library_stats_totals(long *plays, long *tracks, long *seconds);
+// R1 fork 1.5.3: `since` is a Unix time; only plays from then on count (the
+// dated log, kept for about a year). 0 = everything ever counted.
+int library_stats_top(library_stat_t kind, long long since, library_stat_row_t *out, int max);
+bool library_stats_totals(long long since, long *plays, long *tracks, long *seconds);
 
 #endif /* LIBRARY_H */

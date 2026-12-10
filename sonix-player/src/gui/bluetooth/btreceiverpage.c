@@ -64,7 +64,8 @@ static void refresh(void) {
 		lv_obj_set_hidden(title_label, true);
 		lv_label_set_text(device_label, "");
 		lv_label_set_text(format_label, "");
-		lv_label_set_text(status_label, tr("btreceiver_off_note"));
+		// R1 fork 1.5.3: with the radio off the tab stays, and says what to do.
+		lv_label_set_text(status_label, tr(bluetooth_get_enabled() ? "btreceiver_off_note" : "btreceiver_turn_on_bt"));
 		return;
 	}
 
@@ -200,7 +201,7 @@ static void poll_cb(lv_timer_t *timer) {
 	// rather than by anything here, and it is carried in the receiver's stream
 	// serial: without it a track change on the phone would not redraw the page.
 	unsigned now = btreceiver_serial() + bluetooth_devices_serial() + bluetooth_receiver_stream_serial() +
-				   (st.streaming ? 1u : 0u) + (on ? 2u : 0u);
+				   (st.streaming ? 1u : 0u) + (on ? 2u : 0u) + (bluetooth_get_enabled() ? 4u : 0u);
 	if (now == last_serial) {
 		return;
 	}
@@ -375,7 +376,11 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	// flow and is measured as taking no space.
 	big_icon = lv_image_create(parent);
 	lv_image_set_src(big_icon, &icon_bluetooth_receiver_page);
-	lv_obj_set_style_margin_top(big_icon, 24, 0);
+	// R1 fork 1.5.3: smaller (200 -> 120 px) and closer, so the details under
+	// it sit higher and are easier to read.
+	lv_obj_set_size(big_icon, 120, 120);
+	lv_image_set_inner_align(big_icon, LV_IMAGE_ALIGN_STRETCH);
+	lv_obj_set_style_margin_top(big_icon, 8, 0);
 
 	format_label = lv_label_create(parent);
 	lv_obj_set_width(format_label, lv_pct(100));
@@ -383,7 +388,7 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_obj_add_style(format_label, &theme_style_text, 0);
 	lv_obj_set_style_text_align(format_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_font(format_label, &font_ui_24_bold, 0);
-	lv_obj_set_style_margin_top(format_label, 20, 0);
+	lv_obj_set_style_margin_top(format_label, 10, 0);
 	lv_label_set_text(format_label, "");
 
 	device_label = lv_label_create(parent);
@@ -391,8 +396,8 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_label_set_long_mode(device_label, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_align(device_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(device_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(device_label, &font_ui_22, 0);
-	lv_obj_set_style_margin_top(device_label, 10, 0);
+	lv_obj_set_style_text_font(device_label, &font_ui_24, 0);
+	lv_obj_set_style_margin_top(device_label, 6, 0);
 	lv_label_set_text(device_label, "");
 
 	// The track the sender names, under the device it comes from. Hidden when
@@ -404,7 +409,7 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(title_label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(title_label, &font_ui_24, 0);
-	lv_obj_set_style_margin_top(title_label, 18, 0);
+	lv_obj_set_style_margin_top(title_label, 10, 0);
 	lv_label_set_text(title_label, "");
 	lv_obj_set_hidden(title_label, true);
 
@@ -413,8 +418,8 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_label_set_long_mode(status_label, LV_LABEL_LONG_WRAP);
 	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(status_label, &font_ui_22, 0);
-	lv_obj_set_style_margin_top(status_label, 10, 0);
+	lv_obj_set_style_text_font(status_label, &font_ui_24, 0);
+	lv_obj_set_style_margin_top(status_label, 6, 0);
 	lv_label_set_text(status_label, "");
 	status_normal_color = lv_obj_get_style_text_color(status_label, LV_PART_MAIN);
 
@@ -427,7 +432,7 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_obj_add_style(codec_btn, &theme_style_card, 0);
 	lv_obj_add_style(codec_btn, &theme_style_card_pressed, LV_STATE_PRESSED);
 	lv_obj_set_style_shadow_width(codec_btn, 0, 0);
-	lv_obj_set_style_margin_top(codec_btn, 28, 0);
+	lv_obj_set_style_margin_top(codec_btn, 16, 0);
 	lv_obj_add_event_cb(codec_btn, codec_btn_cb, LV_EVENT_CLICKED, NULL);
 
 	codec_label = lv_label_create(codec_btn);

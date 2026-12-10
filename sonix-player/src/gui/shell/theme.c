@@ -110,9 +110,11 @@ static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
 			.cover_bg = LV_COLOR_MAKE(228, 215, 192),
 			.text_primary = LV_COLOR_MAKE(72, 56, 38),
 			.text_secondary = LV_COLOR_MAKE(128, 107, 82),
-			.accent = LV_COLOR_MAKE(160, 82, 45),
+			// R1 fork 1.5.3: green accent (was rust 160,82,45), Sepia being the
+			// default theme now.
+			.accent = LV_COLOR_MAKE(56, 142, 60),
 			.fill = LV_COLOR_MAKE(122, 122, 31),
-			.toggle = LV_COLOR_MAKE(181, 101, 29),
+			.toggle = LV_COLOR_MAKE(104, 159, 56),
 			.select = LV_COLOR_MAKE(141, 110, 99),
 			.dark = false,
 		},
@@ -169,8 +171,9 @@ static int refresh_cb_capacity;
 // take more before the hue stops reading as a shade and starts reading as a
 // colour; the light ones are nearly white, where the same amount would turn
 // the page pastel.
-#define TINT_STRENGTH_DARK 0.30f
-#define TINT_STRENGTH_LIGHT 0.15f
+// R1 fork 1.5.3: a little softer (was 0.30 / 0.15).
+#define TINT_STRENGTH_DARK 0.22f
+#define TINT_STRENGTH_LIGHT 0.11f
 
 // Gives a neutral the accent's hue while keeping exactly how light it is: the
 // brightest channel of the result is the brightest channel of the input. The
@@ -307,7 +310,8 @@ void theme_init(void) {
 	dark_selected = config_get_bool("ui", "dark_theme", true);
 
 	// The accent as it was left; both palettes carry the same one.
-	accent_index = (int)config_get_int("ui", "accent", 0);
+	// R1 fork 1.5.3: green unless chosen (was blue).
+	accent_index = (int)config_get_int("ui", "accent", 3);
 	if (accent_index < 0 || accent_index >= THEME_ACCENT_COUNT) {
 		accent_index = 0;
 	}
@@ -316,7 +320,8 @@ void theme_init(void) {
 
 	dynamic_tint = config_get_bool("ui", "dynamic_tint", false);
 
-	palette_index = (int)config_get_int("ui", "palette", THEME_PALETTE_STANDARD);
+	// R1 fork 1.5.3: Sepia unless chosen (was Standard).
+	palette_index = (int)config_get_int("ui", "palette", THEME_PALETTE_SEPIA);
 	if (palette_index < 0 || palette_index >= THEME_PALETTE_COUNT) {
 		palette_index = THEME_PALETTE_STANDARD;
 	}

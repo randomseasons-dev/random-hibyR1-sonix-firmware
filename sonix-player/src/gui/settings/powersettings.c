@@ -31,7 +31,11 @@ static const struct {
 	const char *label;
 } STANDBY_AFTER[] = {
 	{60, "power_1_minute"}, {180, "power_3_minutes"}, {300, "power_5_minutes"}, {600, "power_10_minutes"},
+	// R1 fork 1.5.3: longer waits, up to an hour (upstream 1.3.4 goes to 12 h).
+	{900, "power_15_minutes"}, {1800, "power_30_minutes"}, {3600, "power_1_hour"},
 };
+// R1 fork 1.5.3: 5 minutes unless chosen (was the first entry, 1 minute).
+#define STANDBY_DEFAULT_SECONDS 300
 #define STANDBY_AFTER_COUNT ((int)(sizeof(STANDBY_AFTER) / sizeof(STANDBY_AFTER[0])))
 
 // The standby card while standby is off: as low as a toggle with pills under
@@ -75,7 +79,7 @@ static int auto_off_index(void) {
 // A wait saved by hand that is not one of the four lands on the next one up,
 // or on the longest.
 static int standby_after_index(void) {
-	int seconds = (int)config_get_int("power", "standby_mem_seconds", STANDBY_AFTER[0].seconds);
+	int seconds = (int)config_get_int("power", "standby_mem_seconds", STANDBY_DEFAULT_SECONDS);
 	for (int i = 0; i < STANDBY_AFTER_COUNT; i++) {
 		if (seconds <= STANDBY_AFTER[i].seconds) {
 			return i;

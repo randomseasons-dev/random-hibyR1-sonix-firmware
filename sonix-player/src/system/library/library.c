@@ -26,6 +26,7 @@
 #include "src/system/decode/decode.h"
 #include "src/system/library/metadata.h"
 #include "src/system/core/utils.h"
+#include "src/system/device/clock.h"
 
 // The schema.
 //
@@ -93,6 +94,11 @@ static const char *const SCHEMA[] = {
 	// rule Last.fm counts a play by, and when last. Keyed by path and kept apart
 	// from MEDIA_TABLE like the favourites, so a rescan does not forget it.
 	"CREATE TABLE IF NOT EXISTS PLAY_COUNTS(path TEXT PRIMARY KEY, plays INT NOT NULL, last_played INT)",
+
+	// R1 fork 1.5.3: one row per counted play, with when, for the Listening
+	// stats' time filter. Written next to PLAY_COUNTS by the same rule; only
+	// with the clock set, and only the last PLAY_LOG_KEEP_DAYS are kept.
+	"CREATE TABLE IF NOT EXISTS PLAY_LOG(path TEXT NOT NULL, played_at INT NOT NULL)",
 
 	// Also local: every track the queue has played, one row each time, in the
 	// order it happened (the queue page's History). The title and artist are
@@ -208,6 +214,8 @@ static const char *const SCHEMA_INDEXES[] = {
 	// is a full table scan. One such scan goes unnoticed; a playlist asking for
 	// a name per entry is one per row.
 	"CREATE INDEX IF NOT EXISTS media_path_idx ON MEDIA_TABLE(path)",
+	// R1 fork 1.5.3: the Listening stats' time filter reads a range of these.
+	"CREATE INDEX IF NOT EXISTS play_log_time_idx ON PLAY_LOG(played_at)",
 	// One album's tracks, told apart by album_key: the subqueries behind every
 	// album row (its cover, its artist, its year, when it arrived) are a
 	// range of this index rather than every track that shares the name. Year
@@ -1467,7 +1475,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY",
+	"PLAY_HISTORY", "PLAY_LOG",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -2205,6 +2213,30 @@ bool library_fav_toggle(const char *path, const char *name, const char *artist) 
 	return now_favourite;
 }
 
+// R1 fork 1.5.3: the dated copy of a counted play (PLAY_LOG), and the trim of
+// anything older than a year and a bit. A play while the clock is unknown is
+// left out: it would be filed under 1970. With db_lock held.
+#define PLAY_LOG_KEEP_DAYS 400
+static void library_play_log_locked(const char *path) {
+	if (!db || !clock_is_set()) {
+		return;
+	}
+	long long now = (long long)time(NULL);
+	sqlite3_stmt *stmt = NULL;
+	if (sqlite3_prepare_v2(db, "INSERT INTO PLAY_LOG(path, played_at) VALUES(?1, ?2)", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_text(stmt, 1, path, -1, SQLITE_TRANSIENT);
+		sqlite3_bind_int64(stmt, 2, now);
+		sqlite3_step(stmt);
+		sqlite3_finalize(stmt);
+	}
+	stmt = NULL;
+	if (sqlite3_prepare_v2(db, "DELETE FROM PLAY_LOG WHERE played_at < ?1", -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt, 1, now - (long long)PLAY_LOG_KEEP_DAYS * 86400);
+		sqlite3_step(stmt);
+		sqlite3_finalize(stmt);
+	}
+}
+
 void library_note_play(const char *path) {
 	if (!path || !path[0]) {
 		return;
@@ -2231,6 +2263,7 @@ void library_note_play(const char *path) {
 			fprintf(stderr, "library: play of '%s' not counted: %s\n", path, sqlite3_errmsg(db));
 		} else if (sqlite3_changes(db) > 0) {
 			printf("library: play of '%s' counted\n", path);
+			library_play_log_locked(path);
 		}
 		sqlite3_finalize(stmt);
 	}
@@ -3793,7 +3826,7 @@ void library_set_join_albums(bool on) {
 	config_save();
 }
 
-bool library_detect_retagged(void) { return config_get_bool("library", "detect_retagged", true); }
+bool library_detect_retagged(void) { return config_get_bool("library", "detect_retagged", false); } // R1 fork 1.5.3: off unless chosen
 
 void library_set_detect_retagged(bool on) {
 	config_set_bool("library", "detect_retagged", on);
@@ -6753,7 +6786,7 @@ bool library_organize_check(void) {
 	return library_reorganize();
 }
 
-bool library_detect_changes(void) { return config_get_bool("library", "detect_changes", false); }
+bool library_detect_changes(void) { return config_get_bool("library", "detect_changes", true); } // R1 fork 1.5.3: on unless chosen
 
 bool library_detect_changes_chosen(void) { return config_get("library", "detect_changes", NULL) != NULL; }
 
@@ -8109,7 +8142,15 @@ int library_search(const char *query, int per_category, library_search_cb_t cb, 
 // the stats page is opened.
 // ---------------------------------------------------------------------------
 
-#define STAT_COLUMN(c) "(SELECT m." c " FROM MEDIA_TABLE m WHERE m.path = PLAY_COUNTS.path LIMIT 1)"
+#define STAT_COLUMN(c) "(SELECT m." c " FROM MEDIA_TABLE m WHERE m.path = PC.path LIMIT 1)"
+
+// R1 fork 1.5.3: the plays to count from. Everything (since 0): PLAY_COUNTS
+// as before. A time range: the dated plays in PLAY_LOG from `since` on, summed
+// per track into the same two columns. ?1 is `since` in that case.
+static const char *stat_source(long long since) {
+	return since > 0 ? "(SELECT path, COUNT(*) AS plays FROM PLAY_LOG WHERE played_at >= ?1 GROUP BY path) PC"
+					 : "PLAY_COUNTS PC";
+}
 
 static const char *format_name(int format) {
 	switch (format) {
@@ -8127,7 +8168,7 @@ static const char *format_name(int format) {
 	}
 }
 
-int library_stats_top(library_stat_t kind, library_stat_row_t *out, int max) {
+int library_stats_top(library_stat_t kind, long long since, library_stat_row_t *out, int max) {
 	if (!out || max <= 0) {
 		return 0;
 	}
@@ -8135,17 +8176,20 @@ int library_stats_top(library_stat_t kind, library_stat_row_t *out, int max) {
 						 : kind == LIBRARY_STAT_ALBUM	? STAT_COLUMN("album")
 						 : kind == LIBRARY_STAT_FORMAT ? STAT_COLUMN("format")
 													   : STAT_COLUMN("artist");
-	char sql[512];
+	char sql[768];
 	snprintf(sql, sizeof(sql),
-			 "SELECT v, SUM(plays) AS n FROM (SELECT %s AS v, plays FROM PLAY_COUNTS)"
-			 " WHERE v IS NOT NULL AND v <> '' GROUP BY v ORDER BY n DESC LIMIT ?",
-			 column);
+			 "SELECT v, SUM(plays) AS n FROM (SELECT %s AS v, plays FROM %s)"
+			 " WHERE v IS NOT NULL AND v <> '' GROUP BY v ORDER BY n DESC LIMIT ?2",
+			 column, stat_source(since));
 
 	int count = 0;
 	pthread_mutex_lock(&db_lock);
 	sqlite3_stmt *stmt = NULL;
 	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
-		sqlite3_bind_int(stmt, 1, max);
+		if (since > 0) {
+			sqlite3_bind_int64(stmt, 1, since);
+		}
+		sqlite3_bind_int(stmt, 2, max);
 		while (count < max && sqlite3_step(stmt) == SQLITE_ROW) {
 			if (kind == LIBRARY_STAT_FORMAT) {
 				snprintf(out[count].name, sizeof(out[count].name), "%s", format_name(sqlite3_column_int(stmt, 0)));
@@ -8162,14 +8206,18 @@ int library_stats_top(library_stat_t kind, library_stat_row_t *out, int max) {
 	return count;
 }
 
-bool library_stats_totals(long *plays, long *tracks, long *seconds) {
+bool library_stats_totals(long long since, long *plays, long *tracks, long *seconds) {
 	bool ok = false;
+	char sql[512];
+	snprintf(sql, sizeof(sql),
+			 "SELECT IFNULL(SUM(plays),0), COUNT(*), IFNULL(SUM(plays * IFNULL(" STAT_COLUMN("duration") ", 0)),0) FROM %s",
+			 stat_source(since));
 	pthread_mutex_lock(&db_lock);
 	sqlite3_stmt *stmt = NULL;
-	if (db && sqlite3_prepare_v2(db,
-								 "SELECT IFNULL(SUM(plays),0), COUNT(*), IFNULL(SUM(plays * IFNULL(" STAT_COLUMN(
-									 "duration") ", 0)),0) FROM PLAY_COUNTS",
-								 -1, &stmt, NULL) == SQLITE_OK) {
+	if (db && sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+		if (since > 0) {
+			sqlite3_bind_int64(stmt, 1, since);
+		}
 		if (sqlite3_step(stmt) == SQLITE_ROW) {
 			if (plays) {
 				*plays = (long)sqlite3_column_int64(stmt, 0);

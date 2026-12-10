@@ -377,6 +377,66 @@ static void write_stack_trace(uintptr_t sp) {
 }
 #endif
 
+// ---------------------------------------------------------------------------
+// R1 fork 1.5.3: where the interface thread is while it is stuck
+//
+// The watchdog's thread dump says THAT the interface stopped and, when it is
+// waiting in the kernel, on what. A thread spinning in the program's own code
+// shows only "running", which says nothing. So the watchdog also asks the
+// interface thread itself, with SIGUSR1: the handler notes the instruction it
+// was interrupted at, the return address and the code addresses on its stack,
+// and the watchdog prints them -- addr2line on sonix_player_debug (kept by the
+// build beside the stripped binary) turns them into function names and lines.
+//
+// Sent only during a stall the watchdog has already found, never otherwise.
+// The handler only reads its own context and stack and stores numbers.
+// ---------------------------------------------------------------------------
+
+#define PROBE_TRACE_MAX 24
+#define PROBE_SCAN_BYTES (16 * 1024)
+
+static pthread_t ui_thread;
+static bool ui_thread_known;
+static volatile sig_atomic_t probe_done;
+static volatile uintptr_t probe_pc, probe_ra, probe_sp;
+static volatile uintptr_t probe_trace[PROBE_TRACE_MAX];
+static volatile int probe_trace_n;
+
+static void ui_probe_handler(int sig, siginfo_t *info, void *context) {
+	(void)sig;
+	(void)info;
+#ifdef CRASH_REGS
+	const ucontext_t *uc = context;
+	if (uc) {
+		probe_pc = crash_pc(uc);
+#if defined(__mips__)
+		probe_ra = crash_reg(uc, 31);
+#endif
+		uintptr_t sp = crash_sp(uc);
+		probe_sp = sp;
+		int n = 0;
+		uintptr_t low = 0, high = 0;
+		uintptr_t code_begin = text_begin();
+		uintptr_t code_end = (uintptr_t)etext;
+		if (code_begin && code_end && code_begin < code_end && thread_stack_bounds(&low, &high) && sp >= low &&
+			sp < high) {
+			uintptr_t stop = high - sp > PROBE_SCAN_BYTES ? sp + PROBE_SCAN_BYTES : high;
+			for (uintptr_t at = sp; at + sizeof(uintptr_t) <= stop && n < PROBE_TRACE_MAX; at += sizeof(uintptr_t)) {
+				uintptr_t word;
+				memcpy(&word, (const void *)at, sizeof(word));
+				if (word >= code_begin && word < code_end) {
+					probe_trace[n++] = word;
+				}
+			}
+		}
+		probe_trace_n = n;
+	}
+#else
+	(void)context;
+#endif
+	probe_done = 1;
+}
+
 // The three breadcrumbs, whichever of them has something to say. They cost
 // nothing when empty, and together they are what says which file the player
 // had in hand when it fell over.
@@ -767,6 +827,65 @@ static void watchdog_dump_threads(void) {
 	fflush(stderr);
 }
 
+// R1 fork 1.5.3: asks the stuck interface thread where it is (see
+// ui_probe_handler) and prints the answer. A thread blocked in the kernel in an
+// uninterruptible wait cannot answer; its wchan in the dump above says where.
+static void watchdog_probe_ui(void) {
+	if (!ui_thread_known) {
+		return;
+	}
+	probe_done = 0;
+	probe_trace_n = 0;
+	if (pthread_kill(ui_thread, SIGUSR1) != 0) {
+		return;
+	}
+	for (int i = 0; i < 30 && !probe_done; i++) {
+		usleep(10 * 1000);
+	}
+	if (!probe_done) {
+		fprintf(stderr, "watchdog:   UI thread did not answer the probe (waiting in the kernel, see its wchan)\n");
+		return;
+	}
+	fprintf(stderr, "watchdog:   UI thread at pc 0x%lx ra 0x%lx sp 0x%lx\n", (unsigned long)probe_pc,
+			(unsigned long)probe_ra, (unsigned long)probe_sp);
+	char line[PROBE_TRACE_MAX * 12 + 64];
+	int used = snprintf(line, sizeof(line), "watchdog:   UI stack (addr2line -f -e sonix_player_debug):");
+	for (int i = 0; i < probe_trace_n && used > 0 && (size_t)used < sizeof(line); i++) {
+		used += snprintf(line + used, sizeof(line) - (size_t)used, " 0x%lx", (unsigned long)probe_trace[i]);
+	}
+	fprintf(stderr, "%s\n", line);
+}
+
+// R1 fork 1.5.3: the freeze report. With "Log to microSD" off everything the
+// watchdog printed went nowhere; the last 64 KB of output are kept in memory
+// for this (logging_save_recent) and go to <card>/.local/freeze-report.log,
+// the one before kept as freeze-report-previous.log. Once per stall, and only
+// after it has lasted WATCHDOG_REPORT_SECONDS: a big cover can hold the
+// interface for a few seconds, a freeze does not end.
+#define WATCHDOG_REPORT_SECONDS 15
+
+static void watchdog_save_report(void) {
+	if (!storage_sd_ready()) {
+		fprintf(stderr, "watchdog: no card ready, freeze report not saved\n");
+		return;
+	}
+	const char *root = storage_sd_root();
+	if (!root || !root[0]) {
+		return;
+	}
+	char dir[560], path[600], previous[620];
+	snprintf(dir, sizeof(dir), "%s/.local", root);
+	mkdir(dir, 0755);
+	snprintf(path, sizeof(path), "%s/freeze-report.log", dir);
+	snprintf(previous, sizeof(previous), "%s/freeze-report-previous.log", dir);
+	rename(path, previous); // nothing there yet is fine
+	if (logging_save_recent(path)) {
+		fprintf(stderr, "watchdog: freeze report saved to %s\n", path);
+	} else {
+		fprintf(stderr, "watchdog: could not write %s\n", path);
+	}
+}
+
 static void *watchdog_thread(void *arg) {
 	(void)arg;
 
@@ -784,6 +903,7 @@ static void *watchdog_thread(void *arg) {
 	unsigned last_turns = audio_loop_turns();
 	int stalled_for = 0;
 	bool dumped = false;
+	bool reported = false; // R1 fork 1.5.3: the freeze report, once per stall
 
 	// The other thread worth watching. A stalled interface is obvious to the
 	// person holding the device; a stalled playback thread is not -- the
@@ -825,6 +945,7 @@ static void *watchdog_thread(void *arg) {
 			last = now;
 			stalled_for = 0;
 			dumped = false;
+			reported = false;
 			continue;
 		}
 
@@ -834,8 +955,24 @@ static void *watchdog_thread(void *arg) {
 							"-- thread dump:\n",
 					stalled_for, turns_this_second);
 			watchdog_dump_threads();
+			watchdog_probe_ui();
 			logging_sync();
 			dumped = true; // once per stall, not once per second
+		}
+		if (stalled_for >= WATCHDOG_REPORT_SECONDS && !reported) {
+			reported = true;
+			time_t t = time(NULL);
+			struct tm local;
+			char when[32] = "";
+			if (localtime_r(&t, &local)) {
+				strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &local);
+			}
+			fprintf(stderr, "watchdog: UI still stuck after %d s (%s) -- second look:\n", stalled_for, when);
+			// A second sample: the same place twice is a thread stuck there,
+			// two different places a loop going round.
+			watchdog_probe_ui();
+			watchdog_save_report();
+			logging_sync();
 		}
 	}
 
@@ -843,6 +980,9 @@ static void *watchdog_thread(void *arg) {
 }
 
 static void watchdog_start(void) {
+	// Called on the interface thread: this is the thread the probe asks.
+	ui_thread = pthread_self();
+	ui_thread_known = true;
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, watchdog_thread, NULL) == 0) {
 		pthread_detach(thread);
@@ -942,6 +1082,15 @@ static void install_signal_guards(void) {
 	sigaction(SIGINT, &term, NULL);
 	sigaction(SIGQUIT, &term, NULL);
 	sigaction(SIGHUP, &term, NULL);
+
+	// R1 fork 1.5.3: the watchdog's question to a stuck interface thread (see
+	// ui_probe_handler). SA_RESTART so a system call it lands in carries on.
+	struct sigaction probe;
+	memset(&probe, 0, sizeof(probe));
+	probe.sa_sigaction = ui_probe_handler;
+	probe.sa_flags = SA_SIGINFO | SA_RESTART;
+	sigemptyset(&probe.sa_mask);
+	sigaction(SIGUSR1, &probe, NULL);
 }
 
 #ifdef HOST_BUILD
@@ -1961,7 +2110,7 @@ int main(int argc, char **argv) {
 	streamkeys_init();
 	qobuz_init();
 	tidal_init();
-	// lastfm_init();
+	lastfm_init(); // R1 fork 1.5.3: back, with the QR sign-in from upstream 1.3.4
 
 	lv_init();
 

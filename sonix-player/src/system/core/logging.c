@@ -252,7 +252,69 @@ static bool queue_record(int fd, const char *data, size_t size) {
 
 // Bytes for descriptor `fd`: into the queue while the writer runs, straight
 // to the descriptor before it starts and in a forked child.
+// R1 fork 1.5.3: the recent output, in RAM. A frozen interface with "Log to
+// microSD" off left nothing behind -- the lines went to /dev/null -- so the
+// watchdog saves this to the card instead (logging_save_recent). Only a copy
+// per line; the lock is held for nothing longer than the memcpy.
+#define RECENT_MAX (64 * 1024)
+static char recent[RECENT_MAX];
+static size_t recent_at;  // where the next byte goes
+static bool recent_full;  // the buffer has wrapped at least once
+static pthread_mutex_t recent_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void recent_keep(const char *data, size_t size) {
+	if (size >= RECENT_MAX) {
+		data += size - (RECENT_MAX - 1);
+		size = RECENT_MAX - 1;
+	}
+	pthread_mutex_lock(&recent_lock);
+	while (size > 0) {
+		size_t room = RECENT_MAX - recent_at;
+		size_t part = size < room ? size : room;
+		memcpy(recent + recent_at, data, part);
+		recent_at += part;
+		data += part;
+		size -= part;
+		if (recent_at == RECENT_MAX) {
+			recent_at = 0;
+			recent_full = true;
+		}
+	}
+	pthread_mutex_unlock(&recent_lock);
+}
+
+bool logging_save_recent(const char *path) {
+	char *copy = malloc(RECENT_MAX);
+	if (!copy) {
+		return false;
+	}
+	size_t used;
+	pthread_mutex_lock(&recent_lock);
+	if (recent_full) {
+		size_t tail = RECENT_MAX - recent_at;
+		memcpy(copy, recent + recent_at, tail);
+		memcpy(copy + tail, recent, recent_at);
+		used = RECENT_MAX;
+	} else {
+		memcpy(copy, recent, recent_at);
+		used = recent_at;
+	}
+	pthread_mutex_unlock(&recent_lock);
+
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0) {
+		free(copy);
+		return false;
+	}
+	write_all(fd, copy, used);
+	fsync(fd);
+	close(fd);
+	free(copy);
+	return true;
+}
+
 static void emit(int fd, const char *data, size_t size) {
+	recent_keep(data, size);
 	if (!queue_running) {
 		write_all(fd, data, size);
 		return;

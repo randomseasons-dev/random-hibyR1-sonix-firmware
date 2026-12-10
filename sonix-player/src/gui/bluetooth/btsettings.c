@@ -643,10 +643,8 @@ static void switch_changed_cb(lv_event_t *e) {
 		return;
 	}
 
-	// R1 fork 1.4.4: the receiver cannot run with the radio off.
-	if (!on && receiver_tab) {
-		show_devices();
-	}
+	// R1 fork 1.5.3: switching the radio off no longer leaves the Bluetooth
+	// DAC tab; the tab says to turn Bluetooth on instead (btreceiverpage.c).
 	bluetooth_set_enabled(on);
 	refresh_status_label();
 	rebuild_lists();
@@ -798,11 +796,9 @@ static void poll_cb(lv_timer_t *timer) {
 		lv_obj_set_style_image_opa(
 			scan_icon, !ready ? LV_OPA_20 : (bluetooth_scan_running() ? LV_OPA_50 : LV_OPA_COVER), 0);
 	}
-	// The radio went down under the Receiver tab (the control centre, the
-	// power menu): back to Devices, which is what makes sense with it off.
-	if (receiver_tab && !on) {
-		show_devices();
-	}
+	// R1 fork 1.5.3: the radio going down under the Bluetooth DAC tab no
+	// longer sends the page back to Devices (that read as the tab refusing to
+	// open); the tab shows "Turn on Bluetooth to use this feature".
 
 	// While a pairing is in flight its own watcher owns the result: consuming
 	// it here too would mean whichever timer ran first swallowed it.

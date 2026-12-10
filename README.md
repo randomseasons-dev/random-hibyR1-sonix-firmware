@@ -1,3 +1,4 @@
+
 ﻿# randomseasons firmware for the HiBy R1
 
 Custom firmware for the **HiBy R1**, and only the R1. It swaps HiBy's music
@@ -11,6 +12,13 @@ Everything the player can do is listed in **[FEATURES.md](FEATURES.md)**.
 
 > **HiBy R1 only.** Never flash this on any other player.
 
+<img width="480" height="800" alt="screenshot-20261210-103218" src="https://github.com/user-attachments/assets/7466337b-ec61-4995-9acf-9a46ea05d5b4" />
+
+<img width="480" height="800" alt="screenshot-20261209-181145" src="https://github.com/user-attachments/assets/07ec6709-15f1-4bcd-a13f-86176deedefc" />
+
+<img width="480" height="800" alt="screenshot-20261210-103316" src="https://github.com/user-attachments/assets/4180467a-2bbe-4d7c-8a44-ba21cac7a1d4" />
+
+<img width="480" height="800" alt="screenshot-20261210-103252" src="https://github.com/user-attachments/assets/58fad6e2-9604-44aa-9472-a69a8377484b" />
 
 
 

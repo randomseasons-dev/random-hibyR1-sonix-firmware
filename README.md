@@ -5,12 +5,15 @@ app for Sonix Player, an open-source player built with LVGL, and runs on top
 of HiBy's official R1 2.0 system.
 
 It started as a fork of [Sonix Player](https://github.com/Tartarus6/sonix-player)
-by Tartarus6 and its community (GPL-3.0). Big thanks to Jepl4r/M4ttia for
-starting that project.
+by Tartarus6 and its community (GPL-3.0). 
 
 Everything the player can do is listed in **[FEATURES.md](FEATURES.md)**.
 
 > **HiBy R1 only.** Never flash this on any other player.
+
+
+
+
 
 ## Install
 

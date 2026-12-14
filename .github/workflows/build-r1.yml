@@ -37,17 +37,14 @@ jobs:
           path: sonix-player/rockbox-toolchain
           key: rockbox-toolchain-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
-      # www.wavpack.com sometimes answers with an HTML page instead of the
-      # tarball; the Makefile only falls back to its mirror when wget fails.
+      # The official source tarball from the project's GitHub release (the
+      # old www.wavpack.com .tar.bz2 is gone), checked before the build uses it.
       - name: Fetch wavpack source
         working-directory: sonix-player
         run: |
-          T=wavpack-5.6.0.tar.bz2
-          wget -q -O $T https://www.wavpack.com/$T && bzip2 -t $T || {
-            echo "wavpack.com gave no valid tarball, using the GitHub release"
-            wget -q -O $T https://github.com/dbry/WavPack/releases/download/5.6.0/$T
-            bzip2 -t $T
-          }
+          T=wavpack-5.6.0.tar.xz
+          wget -q -O $T https://github.com/dbry/WavPack/releases/download/5.6.0/$T
+          xz -t $T
           ls -l $T
 
       # make target fails by itself when the compile fails or when the binary

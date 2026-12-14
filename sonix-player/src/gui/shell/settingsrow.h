@@ -28,6 +28,10 @@ lv_obj_t *settingsrow_page(lv_obj_t *screen, gui_config_t *cfg, const char *titl
 // page with no corner buttons the whole width back.
 void settingsrow_title_corner_slots(lv_obj_t *title, gui_config_t *cfg, int buttons);
 
+// R1 fork 1.5.4-beta2: takes the themed band off a title, for a page with a
+// header of its own that blanks its title at times (album pages).
+void settingsrow_title_plain(lv_obj_t *title);
+
 // The heading a settingsrow_page() built, for a page whose title changes after
 // it is built (Language names itself in two languages and one of them moves).
 lv_obj_t *settingsrow_page_title(lv_obj_t *screen);

@@ -3431,35 +3431,23 @@ static void wave_refresh(const char *path, double position) {
 // The size the sleeve is asked for in the arrangement in force (see
 // reload_cover()).
 //
-// R1 fork 1.5.4: in the Standard arrangement the sleeve is framed like a
-// printed picture -- a margin round it, rounded corners and a soft shadow --
-// and asked for at the framed size, so it is still drawn 1:1 with no scaling.
-#define COVER_INSET 24
-#define COVER_RADIUS 18
+// R1 fork 1.5.4-beta2: in the Standard arrangement the sleeve fills the width
+// as before, with its corners only slightly rounded; no margin, no shadow
+// (the 1.5.4-beta frame is gone).
+#define COVER_RADIUS 14
 
 static bool cover_framed(void) { return !layout_studio_now && !layout_alt_now; }
 
 static void cover_request_size(int *w, int *h) {
 	*w = layout_studio_now ? studio_cover_geometry(NULL) : cover_box_w;
 	*h = layout_studio_now ? *w : cover_box_h;
-	if (cover_framed() && *w > 4 * COVER_INSET && *h > 4 * COVER_INSET) {
-		*w -= 2 * COVER_INSET;
-		*h -= 2 * COVER_INSET;
-	}
 }
 
-// The frame's look on the picture widget: rounded corners (LVGL clips the
-// picture to the radius as it draws it) and a soft shadow under it. Both
-// cost something only when that part of the screen is drawn again, not
-// while music plays.
+// The rounded corners: LVGL clips the picture to the radius as it draws it,
+// which costs something only when that part of the screen is drawn again.
 static void cover_frame_style(void) {
-	bool framed = cover_framed();
-	lv_obj_set_style_radius(cover_img, framed ? COVER_RADIUS : 0, 0);
-	lv_obj_set_style_shadow_width(cover_img, framed ? 28 : 0, 0);
-	lv_obj_set_style_shadow_offset_y(cover_img, framed ? 8 : 0, 0);
-	lv_obj_set_style_shadow_spread(cover_img, 0, 0);
-	lv_obj_set_style_shadow_color(cover_img, lv_color_black(), 0);
-	lv_obj_set_style_shadow_opa(cover_img, framed ? LV_OPA_50 : LV_OPA_TRANSP, 0);
+	lv_obj_set_style_radius(cover_img, cover_framed() ? COVER_RADIUS : 0, 0);
+	lv_obj_set_style_shadow_width(cover_img, 0, 0);
 }
 
 // The next track's cover, made and kept in the cache while this one plays, so

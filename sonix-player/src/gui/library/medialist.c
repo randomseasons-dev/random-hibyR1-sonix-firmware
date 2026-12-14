@@ -3671,6 +3671,7 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	lv_obj_add_style(p->screen, &theme_style_screen, 0);
 	lv_obj_add_event_cb(p->screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, p);
 	p->title_label = settingsrow_title(p->screen, cfg, "");
+	settingsrow_title_plain(p->title_label); // R1 fork 1.5.4-beta2: its own header
 
 	int content_top = settingsrow_content_top(cfg);
 	int width = cfg->screen_width - 2 * cfg->padding;

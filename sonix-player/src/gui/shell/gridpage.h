@@ -68,12 +68,9 @@ void gridpage_show_empty(lv_obj_t *grid, lv_obj_t *panel, bool empty);
 // again between its tiles and the scan panel).
 void gridpage_show_no_card(lv_obj_t *grid, lv_obj_t *panel, void (*card_back)(void));
 
-// R1 fork 1.5.4: the home page's look. Line is the plain icons on the page
-// (what every other grid uses); App tiles puts each icon, white, on a rounded
-// square of colour; Cards makes every tile a filled card with the icon in a
-// tinted circle and the name large at the bottom.
-enum { GRID_STYLE_LINE, GRID_STYLE_TILES, GRID_STYLE_CARDS, GRID_STYLE_COUNT };
-void gridpage_set_entries_styled(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t *entries, int count,
-								 int columns, int rows, bool clear_corner_buttons, int style);
+// R1 fork 1.5.4-beta2: Coloured tiles (Display page): every grid of tiles
+// puts each tile on a soft box of colour. Applied at once to all grids.
+bool gridpage_coloured_tiles(void);
+void gridpage_set_coloured_tiles(bool on);
 
 #endif /* GRIDPAGE_H */

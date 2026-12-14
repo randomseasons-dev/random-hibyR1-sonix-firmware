@@ -68,9 +68,61 @@ static void title_deleted_cb(lv_event_t *e) {
 
 static void refit_titles(void) {
 	for (int i = 0; i < title_count; i++) {
-		fit_title(titles[i], lv_obj_get_style_width(titles[i], LV_PART_MAIN));
+		// R1 fork 1.5.4-beta2: less the band's inset, which is padding.
+		fit_title(titles[i], lv_obj_get_style_width(titles[i], LV_PART_MAIN) -
+								 lv_obj_get_style_pad_left(titles[i], LV_PART_MAIN));
 	}
 }
+
+// ---------------------------------------------------------------------------
+// R1 fork 1.5.4-beta2: page titles and section headings carry the theme.
+//
+// The title sits on a soft band: a rounded box tinted with the accent at the
+// left that fades into the page towards the right, so the page's name reads
+// as a label rather than loose text, and the band takes the theme's colour.
+// Section headings are set in the accent with a short accent bar beside
+// them. Both come from two shared styles repainted when the theme changes:
+// plain colours and one gradient, nothing drawn per frame.
+// ---------------------------------------------------------------------------
+static lv_style_t title_band_style;
+static lv_style_t heading_style;
+static bool themed_styles_ready;
+
+static void paint_themed_styles(void) {
+	lv_color_t tint = lv_color_mix(theme()->accent, theme()->surface, theme_is_dark() ? 110 : 80);
+	lv_style_set_bg_color(&title_band_style, tint);
+	lv_style_set_bg_grad_color(&title_band_style, theme()->screen_bg);
+	lv_color_t ink = lv_color_mix(theme()->accent, theme()->text_primary, theme_is_dark() ? 200 : 170);
+	lv_style_set_text_color(&heading_style, ink);
+	lv_style_set_border_color(&heading_style, theme()->accent);
+	lv_obj_report_style_change(&title_band_style);
+	lv_obj_report_style_change(&heading_style);
+}
+
+static void themed_styles_init(void) {
+	if (themed_styles_ready) {
+		return;
+	}
+	themed_styles_ready = true;
+	lv_style_init(&title_band_style);
+	lv_style_set_bg_opa(&title_band_style, LV_OPA_COVER);
+	lv_style_set_bg_grad_dir(&title_band_style, LV_GRAD_DIR_HOR);
+	lv_style_set_bg_main_stop(&title_band_style, 40);
+	lv_style_set_bg_grad_stop(&title_band_style, 255);
+	lv_style_set_radius(&title_band_style, 12);
+	lv_style_init(&heading_style);
+	lv_style_set_border_side(&heading_style, LV_BORDER_SIDE_LEFT);
+	lv_style_set_border_width(&heading_style, 4);
+	lv_style_set_pad_left(&heading_style, 12);
+	paint_themed_styles();
+	theme_register_refresh(paint_themed_styles);
+}
+
+// The band is the title label's own background, so a page that hides, moves
+// or retitles its title takes the band with it. The label starts TITLE_INSET
+// further left and is that much wider, with the same inset as padding, so the
+// words stay exactly where they were.
+#define TITLE_INSET 14
 
 lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *text) {
 	lv_obj_t *label = lv_label_create(screen);
@@ -81,14 +133,18 @@ lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *tex
 
 	// Beside the back button, not above it: the two read as one header row.
 	int left = cfg->padding + CORNER_BTN_SIZE + 14;
-	lv_obj_set_width(label, cfg->screen_width - left - cfg->padding - CORNER_BTN_SIZE - 14);
+	lv_obj_set_width(label, cfg->screen_width - left - cfg->padding - CORNER_BTN_SIZE - 14 + TITLE_INSET);
 	// Always one line. LV_LABEL_LONG_DOT wraps first and puts the ellipsis at
 	// the end of the last line that fits, so a long album name would grow the
 	// header to two lines; pinning the height to one line makes it truncate
 	// instead.
 	lv_obj_set_height(label, lv_font_get_line_height(&font_ui_32));
 	fit_title(label, cfg->screen_width - left - cfg->padding - CORNER_BTN_SIZE - 14);
-	lv_obj_align(label, LV_ALIGN_TOP_LEFT, left, cfg->top_bar_height + cfg->padding + 10);
+	lv_obj_align(label, LV_ALIGN_TOP_LEFT, left - TITLE_INSET, cfg->top_bar_height + cfg->padding + 10);
+	// R1 fork 1.5.4-beta2: the themed band (see paint_themed_styles).
+	themed_styles_init();
+	lv_obj_add_style(label, &title_band_style, 0);
+	lv_obj_set_style_pad_left(label, TITLE_INSET, 0);
 
 	if (title_count == 0) {
 		fonts_register_change(refit_titles);
@@ -260,6 +316,12 @@ static void row_value_resized_cb(lv_event_t *e) { fit_row((lv_obj_t *)lv_event_g
 // settingsrow_title() reserves room for exactly one button, which is not enough
 // for the Music page (four) or for a track list (up to three): a long heading
 // runs straight under the buttons.
+void settingsrow_title_plain(lv_obj_t *title) {
+	if (title) {
+		lv_obj_remove_style(title, &title_band_style, 0);
+	}
+}
+
 void settingsrow_title_corner_slots(lv_obj_t *title, gui_config_t *cfg, int buttons) {
 	if (!title || buttons < 0) {
 		return;
@@ -270,7 +332,7 @@ void settingsrow_title_corner_slots(lv_obj_t *title, gui_config_t *cfg, int butt
 	// that reads and one that ends in an ellipsis.
 	int reserved = buttons > 0 ? buttons * CORNER_BTN_SIZE + (buttons - 1) * CORNER_SLOT_GAP : 0;
 	int width = cfg->screen_width - left - cfg->padding - reserved - 14;
-	lv_obj_set_width(title, width);
+	lv_obj_set_width(title, width + TITLE_INSET); // R1 fork 1.5.4-beta2: band inset
 	fit_title(title, width);
 }
 
@@ -688,8 +750,12 @@ lv_obj_t *settingsrow_heading(lv_obj_t *parent, const char *title) {
 	// The face of an album's disc headings ("Disc 2"), so a section of a page
 	// and a disc of a record read as the same kind of heading.
 	lv_obj_set_style_text_font(heading, &font_ui_20_bold, 0);
-	lv_obj_set_style_pad_top(heading, 14, 0);
 	lv_obj_set_style_pad_hor(heading, 6, 0);
+	// R1 fork 1.5.4-beta2: in the accent, with an accent bar at its left; the
+	// space above is a margin now (was padding) so the bar spans the words only.
+	themed_styles_init();
+	lv_obj_add_style(heading, &heading_style, 0);
+	lv_obj_set_style_margin_top(heading, 14, 0);
 	return heading;
 }
 

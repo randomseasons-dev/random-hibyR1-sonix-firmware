@@ -1,4 +1,5 @@
 #include "player.h"
+#include "layoutfx.h"
 
 #include <pthread.h>
 #include <stdint.h>
@@ -718,6 +719,7 @@ static void apply_playback_status(audio_status_t status) {
 	// it opens a fresh connection to the same one.
 	lv_image_set_src(play_btn_icon,
 					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
+	layoutfx_set_playing(playing); // R1 fork 1.5.5: the record turns, the bars move
 	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 
@@ -3229,9 +3231,18 @@ static void update_layout(const device_state_t *state) {
 	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
-	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
+	// R1 fork 1.5.5: the four layouts are Standard, Vinyl, Cards and Waveform.
+	// The last three are pictures laid over the Standard arrangement's artwork
+	// (layoutfx.c); the old Waveform-pill and Studio arrangements are no longer
+	// offered. Vinyl keeps the track's shape as its progress bar, for a file.
+	bool studio = false;
 	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
-	bool alt = wave;
+	bool alt = false;
+	layoutfx_set_tone(album_tone);
+	layoutfx_set_mode(layout_choice == PLAYER_LAYOUT_ALTERNATIVE ? LAYOUTFX_VINYL
+					  : layout_choice == PLAYER_LAYOUT_STUDIO	 ? LAYOUTFX_CARDS
+					  : layout_choice == PLAYER_LAYOUT_WAVE		 ? LAYOUTFX_WAVE
+																 : LAYOUTFX_NONE);
 
 	if (studio == layout_studio_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
 		alt_title_pill) {
@@ -3479,6 +3490,7 @@ static void reload_cover(const char *filepath) {
 	// buffer that's already gone. The placeholder covers the gap while the
 	// worker decodes.
 	lv_image_set_src(cover_img, NULL);
+	layoutfx_set_cover(NULL); // R1 fork 1.5.5: the smaller copies draw from it too
 	lv_obj_set_style_bg_image_src(player_menu, NULL, 0);
 	// The blur of the picture going away goes with it, from behind the words
 	// too: until the new one is made they are on a plain dark page.
@@ -3630,6 +3642,7 @@ static void apply_cover_result(void) {
 		current_cover_generation++;
 
 		lv_image_set_src(cover_img, &current_cover.dsc);
+		layoutfx_set_cover(&current_cover.dsc); // R1 fork 1.5.5
 		lv_obj_set_size(cover_img, current_cover.dsc.header.w, current_cover.dsc.header.h);
 		lv_obj_center(cover_img);
 		cover_frame_style(); // R1 fork 1.5.4
@@ -3775,6 +3788,7 @@ static void refresh_now_playing(void) {
 	// Before anything is drawn: which arrangement this source gets decides
 	// where the title goes and what colour everything is.
 	update_layout(&state);
+	layoutfx_track_changed(); // R1 fork 1.5.5: the cards behind are named again
 	// Decided from the path every time, as for books: a flag raised at start
 	// would have to be cleared on every route by which the track can change,
 	// and the first one forgotten leaves the player dressed as a podcast over
@@ -5805,6 +5819,7 @@ void player_init(gui_config_t *cfg) {
 	cover_img = lv_image_create(cover_panel);
 	lv_obj_center(cover_img);
 	lv_obj_set_hidden(cover_img, true);
+	layoutfx_build(cover_panel, cover_size); // R1 fork 1.5.5: Vinyl, Cards, Waveform
 
 	// ---------------------------------------------------------------------
 	// Studio: the blurred sleeve behind the whole screen, and everything else
@@ -5930,6 +5945,7 @@ void player_init(gui_config_t *cfg) {
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
 	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE)	? PLAYER_LAYOUT_ALTERNATIVE
 					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
+					: (saved == (int)PLAYER_LAYOUT_WAVE)		? PLAYER_LAYOUT_WAVE
 																: PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	layout_alt_now = false; // apply_layout() below puts the standard one up first

@@ -11,7 +11,6 @@
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/theme.h"
-#include "src/system/core/config.h"
 #include "src/system/core/lang.h"
 #include "src/system/device/usb.h"
 
@@ -45,8 +44,6 @@ static void action_cb(lv_event_t *e) {
 #define TILE_ICON_CHILD 0
 #define TILE_LABEL_CHILD 1
 
-static void paint_tile(lv_obj_t *tile, int index); // R1 fork 1.5.5
-
 void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, const char *label) {
 	if (!grid || index < 0 || index >= (int)lv_obj_get_child_count(grid)) {
 		return;
@@ -57,157 +54,10 @@ void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, co
 	}
 	if (icon) {
 		lv_image_set_src(lv_obj_get_child(tile, TILE_ICON_CHILD), icon);
-		paint_tile(tile, index); // R1 fork 1.5.5: the box follows the icon
 	}
 	if (label) {
 		lv_label_set_text(lv_obj_get_child(tile, TILE_LABEL_CHILD), tr(label));
 	}
-}
-
-// ---------------------------------------------------------------------------
-// R1 fork 1.5.5: Coloured tiles (Display page). Every grid of tiles -- the
-// home page, More, Connection and the rest -- can put each tile on a box of
-// its own icon's colour: a light tint of it on a light theme, a deep shade of
-// it on a dark one. Box and icon are the same hue in two strengths, so each
-// tile reads as one piece and the page gets the icons' variety.
-//
-// The icon's colour is measured once from its picture (the average of its
-// solid pixels) and kept; the boxes are plain colours set once on
-// each tile, so nothing is drawn per frame beyond what a tile already costs.
-// ---------------------------------------------------------------------------
-#define TILE_GRIDS_MAX 16
-static lv_obj_t *tile_grids[TILE_GRIDS_MAX];
-static int tile_grid_count;
-static int coloured_state = -1; // -1: not read from the config yet
-
-#define ICON_COLOUR_CACHE 64
-static const lv_image_dsc_t *icon_cache_key[ICON_COLOUR_CACHE];
-static lv_color_t icon_cache_colour[ICON_COLOUR_CACHE];
-static int icon_cache_count;
-
-// The average of an ARGB8888 icon's solid pixels (stored B,G,R,A): each tile
-// icon is drawn in one colour, and the baked shadow is faint, so it does not
-// count. An icon with no solid pixels gives the accent.
-static lv_color_t icon_colour(const lv_image_dsc_t *dsc) {
-	for (int i = 0; i < icon_cache_count; i++) {
-		if (icon_cache_key[i] == dsc) {
-			return icon_cache_colour[i];
-		}
-	}
-	lv_color_t out = theme()->accent;
-	if (dsc && dsc->data && dsc->header.cf == LV_COLOR_FORMAT_ARGB8888) {
-		const uint8_t *px = dsc->data;
-		uint32_t stride = dsc->header.stride ? dsc->header.stride : (uint32_t)dsc->header.w * 4;
-		uint64_t r = 0, g = 0, b = 0, count = 0;
-		for (uint32_t y = 0; y < dsc->header.h; y++) {
-			const uint8_t *row = px + (size_t)y * stride;
-			for (uint32_t x = 0; x < dsc->header.w; x++) {
-				const uint8_t *p = row + x * 4;
-				if (p[3] < 200) {
-					continue;
-				}
-				b += p[0];
-				g += p[1];
-				r += p[2];
-				count++;
-			}
-		}
-		if (count > 0) {
-			out = lv_color_make((uint8_t)(r / count), (uint8_t)(g / count), (uint8_t)(b / count));
-		}
-	}
-	if (icon_cache_count < ICON_COLOUR_CACHE) {
-		icon_cache_key[icon_cache_count] = dsc;
-		icon_cache_colour[icon_cache_count] = out;
-		icon_cache_count++;
-	}
-	return out;
-}
-
-bool gridpage_coloured_tiles(void) {
-	if (coloured_state < 0) {
-		coloured_state = config_get_int("ui", "coloured_tiles", 0) != 0;
-	}
-	return coloured_state == 1;
-}
-
-static lv_color_t tile_colour(lv_obj_t *tile) {
-	lv_obj_t *icon = lv_obj_get_child(tile, TILE_ICON_CHILD);
-	const void *src = icon ? lv_image_get_src(icon) : NULL;
-	lv_color_t c = icon_colour(lv_image_src_get_type(src) == LV_IMAGE_SRC_VARIABLE ? src : NULL);
-	// Light theme: about a fifth of the icon's colour on white, a clean pastel
-	// (on a tinted page such as Sepia, mixing into the page would grey it).
-	// Dark theme: about a quarter of it on the page, a deep shade of the hue.
-	if (theme_is_dark()) {
-		return lv_color_mix(c, theme()->screen_bg, 64);
-	}
-	return lv_color_mix(c, lv_color_white(), 60);
-}
-
-static void paint_tile(lv_obj_t *tile, int index) {
-	(void)index;
-	if (gridpage_coloured_tiles()) {
-		lv_obj_set_style_bg_color(tile, tile_colour(tile), 0);
-		lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-		lv_obj_set_style_radius(tile, 22, 0);
-	} else {
-		lv_obj_set_style_bg_opa(tile, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_radius(tile, TILE_RADIUS, 0);
-	}
-}
-
-static void paint_grid(lv_obj_t *grid) {
-	uint32_t n = lv_obj_get_child_count(grid);
-	for (uint32_t i = 0; i < n; i++) {
-		paint_tile(lv_obj_get_child(grid, i), (int)i);
-	}
-}
-
-static void paint_all_grids(void) {
-	for (int i = 0; i < tile_grid_count; i++) {
-		if (tile_grids[i]) {
-			paint_grid(tile_grids[i]);
-		}
-	}
-}
-
-// A grid that is deleted leaves the list, so a theme change never paints it.
-static void grid_deleted_cb(lv_event_t *e) {
-	lv_obj_t *grid = lv_event_get_target(e);
-	for (int i = 0; i < tile_grid_count; i++) {
-		if (tile_grids[i] == grid) {
-			tile_grids[i] = tile_grids[--tile_grid_count];
-			tile_grids[tile_grid_count] = NULL;
-			return;
-		}
-	}
-}
-
-static void register_grid(lv_obj_t *grid) {
-	static bool hooked;
-	if (!hooked) {
-		hooked = true;
-		theme_register_refresh(paint_all_grids); // colours follow the theme
-	}
-	for (int i = 0; i < tile_grid_count; i++) {
-		if (tile_grids[i] == grid) {
-			return;
-		}
-	}
-	if (tile_grid_count < TILE_GRIDS_MAX) {
-		tile_grids[tile_grid_count++] = grid;
-		lv_obj_add_event_cb(grid, grid_deleted_cb, LV_EVENT_DELETE, NULL);
-	}
-}
-
-void gridpage_set_coloured_tiles(bool on) {
-	if (gridpage_coloured_tiles() == on) {
-		return;
-	}
-	coloured_state = on ? 1 : 0;
-	config_set_int("ui", "coloured_tiles", on ? 1 : 0);
-	config_save();
-	paint_all_grids();
 }
 
 static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int height) {
@@ -276,8 +126,6 @@ void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t 
 	for (int i = 0; i < count; i++) {
 		add_tile(grid, &entries[i], tile_w, tile_h);
 	}
-	register_grid(grid);
-	paint_grid(grid);
 }
 
 lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,

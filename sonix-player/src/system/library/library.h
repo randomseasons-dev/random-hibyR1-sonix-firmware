@@ -799,19 +799,11 @@ typedef enum {
 typedef struct {
 	char name[128];
 	long plays;
-	char path[384]; // R1 fork 1.5.4: the group's most played track, for its cover
 } library_stat_row_t;
 
 // R1 fork 1.5.3: `since` is a Unix time; only plays from then on count (the
 // dated log, kept for about a year). 0 = everything ever counted.
 int library_stats_top(library_stat_t kind, long long since, library_stat_row_t *out, int max);
 bool library_stats_totals(long long since, long *plays, long *tracks, long *seconds);
-
-// R1 fork 1.5.4: listening time per output, per day. `day` is the local
-// midnight the seconds belong to; `output` one of LIBRARY_OUTPUT_*.
-enum { LIBRARY_OUTPUT_JACK, LIBRARY_OUTPUT_BLUETOOTH, LIBRARY_OUTPUT_WIRED_DAC, LIBRARY_OUTPUT_BT_DAC, LIBRARY_OUTPUT_COUNT };
-void library_output_time_add(long long day, int output, long seconds);
-// The outputs used since `since` (0 = all), most time first. Returns how many.
-int library_output_time_top(long long since, int *outputs, long *seconds, int max);
 
 #endif /* LIBRARY_H */

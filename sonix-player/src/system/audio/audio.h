@@ -3,7 +3,6 @@
 
 #include <alsa/asoundlib.h>
 #include <stdbool.h>
-#include <stdint.h>
 #include <stddef.h>
 
 typedef enum {
@@ -239,18 +238,5 @@ bool audio_external_begin_latency(int sample_rate, int channels, int bits, int b
 bool audio_external_begin_yielding(int sample_rate, int channels, int bits, int buffer_ms);
 int audio_external_write(const void *frames, int count);
 void audio_external_end(void);
-
-// R1 fork 1.5.5: the sound's level, for the Waveform screen.
-//
-// While a screen asks for it (audio_levels_want), the playback thread takes
-// the loudest sample of each slice of what it is about to send to the output
-// -- reading the buffer, never changing it -- and keeps the last
-// AUDIO_LEVELS_RING of them, 0..255. Nothing at all is done while no screen
-// asks. DSD and other untouched streams give no levels (the bars rest).
-#define AUDIO_LEVELS_RING 64
-void audio_levels_want(bool want);
-// Copies the levels written since *cursor (oldest first) into out, up to max,
-// and moves *cursor on. Returns how many were copied. Any thread.
-int audio_levels_read(unsigned *cursor, uint8_t *out, int max);
 
 #endif // AUDIO_H

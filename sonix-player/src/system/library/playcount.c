@@ -7,9 +7,6 @@
 #include "lvgl/lvgl.h"
 
 #include "src/system/audio/audio.h"
-#include "src/system/audio/usbaudio.h"
-#include "src/system/bluetooth/btreceiver.h"
-#include "src/system/device/clock.h"
 #include "src/system/lastfm/lastfm.h"
 #include "src/system/library/library.h"
 #include "src/system/playback/audiobook.h"
@@ -115,61 +112,8 @@ static void take_tags(void) {
 	copy_field(play.album, m->album);
 }
 
-// R1 fork 1.5.4: listening time per output, for the Listening stats. Counted
-// here, a second at a time, and written to the library only every few minutes
-// or when the output or the day changes, so the card sees a handful of small
-// writes an hour while music plays and none otherwise.
-#define OUTPUT_FLUSH_SECS 300
-static long output_pending;	   // seconds not written yet
-static int output_pending_kind = -1;
-static long long output_pending_day;
-
-static long long local_midnight(time_t now) {
-	struct tm local;
-	if (!localtime_r(&now, &local)) {
-		return (long long)now;
-	}
-	local.tm_hour = 0;
-	local.tm_min = 0;
-	local.tm_sec = 0;
-	return (long long)mktime(&local);
-}
-
-static void output_flush(void) {
-	if (output_pending > 0 && output_pending_kind >= 0) {
-		library_output_time_add(output_pending_day, output_pending_kind, output_pending);
-	}
-	output_pending = 0;
-}
-
-static void output_tick(bool playing) {
-	int kind = -1;
-	if (btreceiver_is_streaming()) {
-		kind = LIBRARY_OUTPUT_BT_DAC;
-	} else if (playing) {
-		kind = usbaudio_active()			  ? LIBRARY_OUTPUT_WIRED_DAC
-			   : audio_output_is_bluetooth() ? LIBRARY_OUTPUT_BLUETOOTH
-											 : LIBRARY_OUTPUT_JACK;
-	}
-	if (kind < 0 || !clock_is_set()) {
-		output_flush(); // stopped: what was counted goes in now
-		return;
-	}
-	long long day = local_midnight(time(NULL));
-	if (kind != output_pending_kind || day != output_pending_day) {
-		output_flush();
-		output_pending_kind = kind;
-		output_pending_day = day;
-	}
-	output_pending += TICK_MS / 1000;
-	if (output_pending >= OUTPUT_FLUSH_SECS) {
-		output_flush();
-	}
-}
-
 static void tick_cb(lv_timer_t *timer) {
 	(void)timer;
-	output_tick(audio_get_status() == AUDIO_STATUS_PLAYING); // R1 fork 1.5.4
 	char file[512];
 	audio_get_current_file(file, sizeof(file));
 	bool playing = audio_get_status() == AUDIO_STATUS_PLAYING;

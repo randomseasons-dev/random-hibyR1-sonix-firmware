@@ -10,7 +10,6 @@
 #include "src/gui/settings/hometiles.h"
 #include "src/gui/settings/settings.h"
 #include "src/gui/shell/corners.h"
-#include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -31,7 +30,6 @@ static lv_obj_t *battery_percent_toggle;
 static lv_obj_t *statusbar_always_toggle;
 static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
-static lv_obj_t *coloured_tiles_toggle; // R1 fork 1.5.4-beta2
 static lv_obj_t *btn_palette[THEME_PALETTE_COUNT]; // R1 fork 1.4.2: colour themes
 
 static const char *const PALETTE_TAGS[THEME_PALETTE_COUNT] = {
@@ -54,12 +52,6 @@ static void statusbar_always_cb(lv_event_t *e) {
 	player_set_statusbar_always(on);
 	config_set_int("screen", "statusbar_always", on ? 1 : 0);
 	config_save();
-}
-
-// R1 fork 1.5.4-beta2: every grid of tiles on soft boxes of colour.
-static void coloured_tiles_cb(lv_event_t *e) {
-	(void)e;
-	gridpage_set_coloured_tiles(lv_obj_has_state(coloured_tiles_toggle, LV_STATE_CHECKED));
 }
 
 static void rounded_corners_cb(lv_event_t *e) {
@@ -442,12 +434,6 @@ void appearance_init(gui_config_t *cfg) {
 	// R1 fork 1.4.2: which tiles the home page carries, and in what order.
 	hometiles_init(cfg);
 	settingsrow_add(container, "hometiles_title", NULL, switch_screen_cb, hometiles_screen);
-
-	// R1 fork 1.5.4-beta2: tiles on soft boxes of colour, on every grid.
-	settingsrow_toggle(container, "appearance_coloured_tiles", &coloured_tiles_toggle, coloured_tiles_cb);
-	if (gridpage_coloured_tiles()) {
-		lv_obj_add_state(coloured_tiles_toggle, LV_STATE_CHECKED);
-	}
 
 	// How big the small text on every page is: the secondary lines, notes,
 	// clocks and counters. See fonts.c for which sizes grow and by how much.

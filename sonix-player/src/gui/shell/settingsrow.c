@@ -72,34 +72,6 @@ static void refit_titles(void) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// R1 fork 1.5.4-beta2: section headings carry the theme -- set in the accent
-// with a short accent bar beside them. One shared style, repainted when the
-// theme changes. (Page titles stay plain text.)
-// ---------------------------------------------------------------------------
-static lv_style_t heading_style;
-static bool themed_styles_ready;
-
-static void paint_themed_styles(void) {
-	lv_color_t ink = lv_color_mix(theme()->accent, theme()->text_primary, theme_is_dark() ? 200 : 170);
-	lv_style_set_text_color(&heading_style, ink);
-	lv_style_set_border_color(&heading_style, theme()->accent);
-	lv_obj_report_style_change(&heading_style);
-}
-
-static void themed_styles_init(void) {
-	if (themed_styles_ready) {
-		return;
-	}
-	themed_styles_ready = true;
-	lv_style_init(&heading_style);
-	lv_style_set_border_side(&heading_style, LV_BORDER_SIDE_LEFT);
-	lv_style_set_border_width(&heading_style, 4);
-	lv_style_set_pad_left(&heading_style, 12);
-	paint_themed_styles();
-	theme_register_refresh(paint_themed_styles);
-}
-
 lv_obj_t *settingsrow_title(lv_obj_t *screen, gui_config_t *cfg, const char *text) {
 	lv_obj_t *label = lv_label_create(screen);
 	lv_label_set_text(label, tr(text));
@@ -716,12 +688,8 @@ lv_obj_t *settingsrow_heading(lv_obj_t *parent, const char *title) {
 	// The face of an album's disc headings ("Disc 2"), so a section of a page
 	// and a disc of a record read as the same kind of heading.
 	lv_obj_set_style_text_font(heading, &font_ui_20_bold, 0);
+	lv_obj_set_style_pad_top(heading, 14, 0);
 	lv_obj_set_style_pad_hor(heading, 6, 0);
-	// R1 fork 1.5.4-beta2: in the accent, with an accent bar at its left; the
-	// space above is a margin now (was padding) so the bar spans the words only.
-	themed_styles_init();
-	lv_obj_add_style(heading, &heading_style, 0);
-	lv_obj_set_style_margin_top(heading, 14, 0);
 	return heading;
 }
 

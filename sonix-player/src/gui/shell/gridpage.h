@@ -68,9 +68,4 @@ void gridpage_show_empty(lv_obj_t *grid, lv_obj_t *panel, bool empty);
 // again between its tiles and the scan panel).
 void gridpage_show_no_card(lv_obj_t *grid, lv_obj_t *panel, void (*card_back)(void));
 
-// R1 fork 1.5.4-beta2: Coloured tiles (Display page): every grid of tiles
-// puts each tile on a soft box of colour. Applied at once to all grids.
-bool gridpage_coloured_tiles(void);
-void gridpage_set_coloured_tiles(bool on);
-
 #endif /* GRIDPAGE_H */

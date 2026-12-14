@@ -1630,87 +1630,6 @@ static void track_started(void) {
 
 static volatile unsigned write_recoveries; // counted in pcm_write_recover()
 
-// ---------------------------------------------------------------------------
-// R1 fork 1.5.5: levels for the Waveform screen (see audio_levels_want).
-// The playback thread writes, the screen reads; a level read while it is
-// being written is at worst one bar of the wrong height, so no lock is taken
-// on the playback thread's path.
-// ---------------------------------------------------------------------------
-#define LEVEL_SLICES 4 // levels taken from each buffer written
-static volatile bool levels_wanted;
-static volatile unsigned levels_head; // count of levels ever written
-static volatile uint8_t levels_ring[AUDIO_LEVELS_RING];
-
-void audio_levels_want(bool want) { levels_wanted = want; }
-
-int audio_levels_read(unsigned *cursor, uint8_t *out, int max) {
-	unsigned head = levels_head;
-	unsigned from = *cursor;
-	if (head - from > AUDIO_LEVELS_RING) {
-		from = head - AUDIO_LEVELS_RING; // fell behind: the oldest are gone
-	}
-	int n = 0;
-	while (from != head && n < max) {
-		out[n++] = levels_ring[from % AUDIO_LEVELS_RING];
-		from++;
-	}
-	*cursor = from;
-	return n;
-}
-
-// The loudest sample of each slice of a buffer of interleaved samples, scaled
-// to 0..255 on a square-root curve so quiet passages still move the bars.
-// Reads only.
-static void levels_take(const void *buf, int frames, int channels, int bits) {
-	if (!levels_wanted || !buf || frames <= 0 || channels <= 0 || (bits != 16 && bits != 32)) {
-		return;
-	}
-	int per = frames / LEVEL_SLICES;
-	if (per < 1) {
-		per = frames;
-	}
-	for (int start = 0; start + per <= frames; start += per) {
-		uint32_t peak = 0; // in 16-bit units
-		int count = per * channels;
-		if (bits == 16) {
-			const int16_t *p = (const int16_t *)buf + (size_t)start * channels;
-			for (int i = 0; i < count; i++) {
-				int v = p[i] < 0 ? -(int)p[i] : p[i];
-				if ((uint32_t)v > peak) {
-					peak = (uint32_t)v;
-				}
-			}
-		} else {
-			const int32_t *p = (const int32_t *)buf + (size_t)start * channels;
-			for (int i = 0; i < count; i++) {
-				int32_t s = p[i] >> 16;
-				int v = s < 0 ? -(int)s : (int)s;
-				if ((uint32_t)v > peak) {
-					peak = (uint32_t)v;
-				}
-			}
-		}
-		if (peak > 32767) {
-			peak = 32767;
-		}
-		// 255 * sqrt(peak / 32767), as the integer square root of linear * 255.
-		uint32_t linear = peak * 255u / 32767u; // 0..255
-		uint32_t level = 0;
-		while ((level + 1) * (level + 1) <= linear * 255u) {
-			level++;
-		}
-		if (level > 255) {
-			level = 255;
-		}
-		unsigned head = levels_head;
-		levels_ring[head % AUDIO_LEVELS_RING] = (uint8_t)level;
-		levels_head = head + 1;
-		if (per == frames) {
-			break;
-		}
-	}
-}
-
 // Where the thread's time goes inside a turn: reading and decoding the file,
 // the effects chain, and handing the block to ALSA (alsa-lib and the kernel).
 typedef enum { STAGE_READ, STAGE_EFFECTS, STAGE_WRITE, STAGE_COUNT } stage_t;
@@ -3033,7 +2952,6 @@ static void play_wav_file(const char *filepath) {
 		}
 
 		health_lap(&health, STAGE_EFFECTS);
-		levels_take(buffer, (int)frames_to_write, info.channels, info.out_bits); // R1 fork 1.5.5
 		snd_pcm_sframes_t written = pcm_write_recover(&pcm_handle, buffer, frames_to_write, info.channels,
 													  info.sample_rate, info.out_bits, &period_size);
 		health_lap(&health, STAGE_WRITE);
@@ -3806,9 +3724,6 @@ static void play_decoded_file(const char *filepath, decode_format_t format) {
 		}
 
 		health_lap(&health, STAGE_EFFECTS);
-		if (!passthrough) {
-			levels_take(buffer, (int)frames_read, channels, out_bits); // R1 fork 1.5.5
-		}
 		snd_pcm_sframes_t written =
 			pcm_write_recover(&pcm_handle, buffer, frames_read, channels, out_rate, out_bits, &period_size);
 		health_lap(&health, STAGE_WRITE);

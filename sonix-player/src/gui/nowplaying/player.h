@@ -58,9 +58,6 @@ typedef enum {
 	PLAYER_LAYOUT_STANDARD = 0,
 	PLAYER_LAYOUT_ALTERNATIVE = 1,
 	PLAYER_LAYOUT_STUDIO = 2,
-	// R1 fork 1.5.5: the numbers stay, the layouts changed -- 1 is now Vinyl,
-	// 2 Cards, and 3 the live Waveform (see layoutfx.h).
-	PLAYER_LAYOUT_WAVE = 3,
 } player_layout_t;
 
 player_layout_t player_layout_get(void);

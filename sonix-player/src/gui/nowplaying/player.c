@@ -1022,12 +1022,20 @@ static void (*cover_release_cb)(void);
 
 void player_set_cover_release_cb(void (*cb)(void)) { cover_release_cb = cb; }
 
+static void cover_request_size(int *w, int *h);
+
+// The size the player asks its sleeve for, so a page sharing the decode asks
+// for the same one (R1 fork 1.5.4: smaller than the box while it is framed).
 void player_cover_box(int *w, int *h) {
+	int rw = cover_box_w, rh = cover_box_h;
+	if (cover_box_w > 0) {
+		cover_request_size(&rw, &rh);
+	}
 	if (w) {
-		*w = cover_box_w;
+		*w = rw;
 	}
 	if (h) {
-		*h = cover_box_h;
+		*h = rh;
 	}
 }
 
@@ -3422,9 +3430,36 @@ static void wave_refresh(const char *path, double position) {
 
 // The size the sleeve is asked for in the arrangement in force (see
 // reload_cover()).
+//
+// R1 fork 1.5.4: in the Standard arrangement the sleeve is framed like a
+// printed picture -- a margin round it, rounded corners and a soft shadow --
+// and asked for at the framed size, so it is still drawn 1:1 with no scaling.
+#define COVER_INSET 24
+#define COVER_RADIUS 18
+
+static bool cover_framed(void) { return !layout_studio_now && !layout_alt_now; }
+
 static void cover_request_size(int *w, int *h) {
 	*w = layout_studio_now ? studio_cover_geometry(NULL) : cover_box_w;
 	*h = layout_studio_now ? *w : cover_box_h;
+	if (cover_framed() && *w > 4 * COVER_INSET && *h > 4 * COVER_INSET) {
+		*w -= 2 * COVER_INSET;
+		*h -= 2 * COVER_INSET;
+	}
+}
+
+// The frame's look on the picture widget: rounded corners (LVGL clips the
+// picture to the radius as it draws it) and a soft shadow under it. Both
+// cost something only when that part of the screen is drawn again, not
+// while music plays.
+static void cover_frame_style(void) {
+	bool framed = cover_framed();
+	lv_obj_set_style_radius(cover_img, framed ? COVER_RADIUS : 0, 0);
+	lv_obj_set_style_shadow_width(cover_img, framed ? 28 : 0, 0);
+	lv_obj_set_style_shadow_offset_y(cover_img, framed ? 8 : 0, 0);
+	lv_obj_set_style_shadow_spread(cover_img, 0, 0);
+	lv_obj_set_style_shadow_color(cover_img, lv_color_black(), 0);
+	lv_obj_set_style_shadow_opa(cover_img, framed ? LV_OPA_50 : LV_OPA_TRANSP, 0);
 }
 
 // The next track's cover, made and kept in the cache while this one plays, so
@@ -3609,6 +3644,7 @@ static void apply_cover_result(void) {
 		lv_image_set_src(cover_img, &current_cover.dsc);
 		lv_obj_set_size(cover_img, current_cover.dsc.header.w, current_cover.dsc.header.h);
 		lv_obj_center(cover_img);
+		cover_frame_style(); // R1 fork 1.5.4
 
 		cover_show(true);
 

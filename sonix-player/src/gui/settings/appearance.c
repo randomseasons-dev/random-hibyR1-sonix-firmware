@@ -10,6 +10,8 @@
 #include "src/gui/settings/hometiles.h"
 #include "src/gui/settings/settings.h"
 #include "src/gui/shell/corners.h"
+#include "src/gui/shell/gridpage.h"
+#include "src/gui/shell/main_menu.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
 #include "src/gui/shell/theme.h"
@@ -30,6 +32,7 @@ static lv_obj_t *battery_percent_toggle;
 static lv_obj_t *statusbar_always_toggle;
 static lv_obj_t *rounded_corners_toggle;
 static lv_obj_t *text_size_pill[2]; // normal / large
+static lv_obj_t *home_style_pill[GRID_STYLE_COUNT]; // R1 fork 1.5.4
 static lv_obj_t *btn_palette[THEME_PALETTE_COUNT]; // R1 fork 1.4.2: colour themes
 
 static const char *const PALETTE_TAGS[THEME_PALETTE_COUNT] = {
@@ -64,6 +67,22 @@ static void rounded_corners_cb(lv_event_t *e) {
 static void dynamic_tint_cb(lv_event_t *e) {
 	(void)e;
 	theme_set_dynamic_tint(lv_obj_has_state(tint_toggle, LV_STATE_CHECKED));
+}
+
+// R1 fork 1.5.4: the home page's look, applied at once.
+static void refresh_home_style_pills(void) {
+	int active = main_menu_style();
+	for (int i = 0; i < GRID_STYLE_COUNT; i++) {
+		settingsrow_pill_active(home_style_pill[i], i == active);
+	}
+}
+
+static void home_style_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	main_menu_set_style((int)(intptr_t)lv_event_get_user_data(e));
+	refresh_home_style_pills();
 }
 
 static void refresh_text_size_pills(void) {
@@ -434,6 +453,17 @@ void appearance_init(gui_config_t *cfg) {
 	// R1 fork 1.4.2: which tiles the home page carries, and in what order.
 	hometiles_init(cfg);
 	settingsrow_add(container, "hometiles_title", NULL, switch_screen_cb, hometiles_screen);
+
+	// R1 fork 1.5.4: the home page's look.
+	lv_obj_t *home_style_pills;
+	settingsrow_pills(container, "appearance_home_style", &home_style_pills);
+	home_style_pill[GRID_STYLE_LINE] =
+		settingsrow_pill(home_style_pills, "appearance_home_line", GRID_STYLE_LINE, home_style_cb);
+	home_style_pill[GRID_STYLE_TILES] =
+		settingsrow_pill(home_style_pills, "appearance_home_tiles", GRID_STYLE_TILES, home_style_cb);
+	home_style_pill[GRID_STYLE_CARDS] =
+		settingsrow_pill(home_style_pills, "appearance_home_cards", GRID_STYLE_CARDS, home_style_cb);
+	refresh_home_style_pills();
 
 	// How big the small text on every page is: the secondary lines, notes,
 	// clocks and counters. See fonts.c for which sizes grow and by how much.

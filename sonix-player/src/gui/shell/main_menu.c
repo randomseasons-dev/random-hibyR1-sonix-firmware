@@ -173,7 +173,23 @@ static void rebuild_tiles(void) {
 	for (int i = 0; i < in_use_n; i++) {
 		entries[i] = TILES[in_use[i]].entry;
 	}
-	gridpage_set_entries(tile_grid, grid_cfg, entries, in_use_n, 2, 3, false);
+	gridpage_set_entries_styled(tile_grid, grid_cfg, entries, in_use_n, 2, 3, false,
+								(int)config_get_int("home", "style", GRID_STYLE_LINE));
+}
+
+// R1 fork 1.5.4: Display -> Home screen style.
+int main_menu_style(void) {
+	long style = config_get_int("home", "style", GRID_STYLE_LINE);
+	return style >= GRID_STYLE_LINE && style < GRID_STYLE_COUNT ? (int)style : GRID_STYLE_LINE;
+}
+
+void main_menu_set_style(int style) {
+	if (style < GRID_STYLE_LINE || style >= GRID_STYLE_COUNT || style == main_menu_style()) {
+		return;
+	}
+	config_set_int("home", "style", style);
+	config_save();
+	rebuild_tiles();
 }
 
 int home_tiles_in_use_count(void) {

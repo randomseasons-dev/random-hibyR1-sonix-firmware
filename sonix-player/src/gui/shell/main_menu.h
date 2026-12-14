@@ -11,6 +11,10 @@ extern lv_obj_t *main_menu_screen;
 
 void main_menu_init(gui_config_t *cfg);
 
+// R1 fork 1.5.4: the home page's look, one of GRID_STYLE_* (gridpage.h).
+int main_menu_style(void);
+void main_menu_set_style(int style);
+
 // R1 fork 1.4.2: the home page's tiles are the user's to choose: any of the
 // tiles below, at most HOME_TILES_MAX of them (the page does not scroll), in
 // the order they are arranged in (settings/hometiles.c). Settings is always

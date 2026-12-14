@@ -100,6 +100,12 @@ static const char *const SCHEMA[] = {
 	// with the clock set, and only the last PLAY_LOG_KEEP_DAYS are kept.
 	"CREATE TABLE IF NOT EXISTS PLAY_LOG(path TEXT NOT NULL, played_at INT NOT NULL)",
 
+	// R1 fork 1.5.4: listening time per output per day (local midnight), for
+	// the Listening stats' "Most used outputs". Seconds summed in memory and
+	// added here every few minutes (playcount.c).
+	"CREATE TABLE IF NOT EXISTS OUTPUT_TIME(day INT NOT NULL, output INT NOT NULL, seconds INT NOT NULL,"
+	" PRIMARY KEY(day, output))",
+
 	// Also local: every track the queue has played, one row each time, in the
 	// order it happened (the queue page's History). The title and artist are
 	// written down with the row, so a rescan, or the file going, does not take
@@ -1475,7 +1481,7 @@ static bool playlist_table(const char *name, char *out, size_t out_size);
 static const char *const KEPT_TABLES[] = {
 	"FAVOURITES",			"PLAYBACK_STATE",		"PLAYBACK_QUEUE", "PLAYBACK_QUEUE_STATE",
 	"PLAYBACK_QUEUE_QUERY", "PLAYBACK_QUEUE_ALBUM", "PLAYLIST_MIGRATION",   "PLAY_COUNTS",
-	"PLAY_HISTORY", "PLAY_LOG",
+	"PLAY_HISTORY", "PLAY_LOG", "OUTPUT_TIME",
 };
 
 // Copies one table from the attached damaged file. A table the damage reaches
@@ -8178,7 +8184,7 @@ int library_stats_top(library_stat_t kind, long long since, library_stat_row_t *
 													   : STAT_COLUMN("artist");
 	char sql[768];
 	snprintf(sql, sizeof(sql),
-			 "SELECT v, SUM(plays) AS n FROM (SELECT %s AS v, plays FROM %s)"
+			 "SELECT v, SUM(plays) AS n, path, MAX(plays) FROM (SELECT %s AS v, plays, path FROM %s)"
 			 " WHERE v IS NOT NULL AND v <> '' GROUP BY v ORDER BY n DESC LIMIT ?2",
 			 column, stat_source(since));
 
@@ -8198,6 +8204,51 @@ int library_stats_top(library_stat_t kind, long long since, library_stat_row_t *
 				snprintf(out[count].name, sizeof(out[count].name), "%s", text ? (const char *)text : "");
 			}
 			out[count].plays = (long)sqlite3_column_int64(stmt, 1);
+			// R1 fork 1.5.4: the most played track of the group (SQLite takes
+			// the bare column from the row MAX() picked), for its picture.
+			const unsigned char *track = sqlite3_column_text(stmt, 2);
+			snprintf(out[count].path, sizeof(out[count].path), "%s", track ? (const char *)track : "");
+			count++;
+		}
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+	return count;
+}
+
+// R1 fork 1.5.4: listening time per output (OUTPUT_TIME).
+void library_output_time_add(long long day, int output, long seconds) {
+	if (seconds <= 0) {
+		return;
+	}
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db,
+								 "INSERT INTO OUTPUT_TIME(day, output, seconds) VALUES(?1, ?2, ?3)"
+								 " ON CONFLICT(day, output) DO UPDATE SET seconds = seconds + excluded.seconds",
+								 -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt, 1, day);
+		sqlite3_bind_int(stmt, 2, output);
+		sqlite3_bind_int64(stmt, 3, seconds);
+		sqlite3_step(stmt);
+		sqlite3_finalize(stmt);
+	}
+	pthread_mutex_unlock(&db_lock);
+}
+
+int library_output_time_top(long long since, int *outputs, long *seconds, int max) {
+	int count = 0;
+	pthread_mutex_lock(&db_lock);
+	sqlite3_stmt *stmt = NULL;
+	if (db && sqlite3_prepare_v2(db,
+								 "SELECT output, SUM(seconds) AS s FROM OUTPUT_TIME WHERE day >= ?1"
+								 " GROUP BY output ORDER BY s DESC LIMIT ?2",
+								 -1, &stmt, NULL) == SQLITE_OK) {
+		sqlite3_bind_int64(stmt, 1, since);
+		sqlite3_bind_int(stmt, 2, max);
+		while (count < max && sqlite3_step(stmt) == SQLITE_ROW) {
+			outputs[count] = sqlite3_column_int(stmt, 0);
+			seconds[count] = (long)sqlite3_column_int64(stmt, 1);
 			count++;
 		}
 		sqlite3_finalize(stmt);

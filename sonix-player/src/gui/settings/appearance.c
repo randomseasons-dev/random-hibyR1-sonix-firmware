@@ -1,3 +1,4 @@
+#include "src/gui/shell/homebox.h"
 #include "appearance.h"
 
 #include <stdint.h>
@@ -26,6 +27,7 @@ static lv_obj_t *btn_accent[THEME_ACCENT_COUNT]; // the coloured circles
 static lv_obj_t *accent_note; // R1 fork 1.5.2: shown while a colour theme has its own colours
 static void refresh_accent_buttons(void);
 static lv_obj_t *tint_toggle;
+static lv_obj_t *btn_sepia; // R1 fork 1.5.5-beta1: the third theme, beside Dark and Light
 static lv_obj_t *battery_percent_toggle;
 static lv_obj_t *statusbar_always_toggle;
 static lv_obj_t *rounded_corners_toggle;
@@ -61,7 +63,7 @@ static void rounded_corners_cb(lv_event_t *e) {
 
 // The accent's hue spread over the backgrounds and cards. theme_set_dynamic_tint
 // repaints the interface itself, including this page.
-static void dynamic_tint_cb(lv_event_t *e) {
+__attribute__((unused)) static void dynamic_tint_cb(lv_event_t *e) {
 	(void)e;
 	theme_set_dynamic_tint(lv_obj_has_state(tint_toggle, LV_STATE_CHECKED));
 }
@@ -94,16 +96,19 @@ static void refresh_palette_buttons(void);
 static void refresh_buttons(void) {
 	bool dark = theme_is_dark();
 
-	lv_obj_t *on = dark ? btn_dark : btn_light;
-	lv_obj_t *off = dark ? btn_light : btn_dark;
-
-	// R1 fork 1.4.2: with a colour theme chosen, neither of the pair is.
-	bool standard = theme_get_palette() == THEME_PALETTE_STANDARD;
-	lv_obj_set_style_bg_color(on, standard ? theme()->accent : theme()->surface_pressed, 0);
-	lv_obj_set_style_text_color(lv_obj_get_child(on, 0), standard ? lv_color_white() : theme()->text_primary, 0);
-
-	lv_obj_set_style_bg_color(off, theme()->surface_pressed, 0);
-	lv_obj_set_style_text_color(lv_obj_get_child(off, 0), theme()->text_primary, 0);
+	// R1 fork 1.5.5-beta1: three pills, Dark, Light and Sepia; the chosen one
+	// is the accent pill.
+	bool sepia = theme_get_palette() == THEME_PALETTE_SEPIA;
+	lv_obj_t *const pills[] = {btn_dark, btn_light, btn_sepia};
+	lv_obj_t *chosen = sepia ? btn_sepia : (dark ? btn_dark : btn_light);
+	for (size_t i = 0; i < sizeof(pills) / sizeof(pills[0]); i++) {
+		if (!pills[i]) {
+			continue;
+		}
+		bool on = pills[i] == chosen;
+		lv_obj_set_style_bg_color(pills[i], on ? theme()->accent : theme()->surface_pressed, 0);
+		lv_obj_set_style_text_color(lv_obj_get_child(pills[i], 0), on ? lv_color_white() : theme()->text_primary, 0);
+	}
 	refresh_palette_buttons();
 }
 
@@ -129,7 +134,7 @@ static void palette_pick_cb(lv_event_t *e) {
 	refresh_accent_buttons();
 }
 
-static lv_obj_t *make_palette_choice(lv_obj_t *parent, int index) {
+__attribute__((unused)) static lv_obj_t *make_palette_choice(lv_obj_t *parent, int index) {
 	lv_obj_t *btn = lv_btn_create(parent);
 	lv_obj_set_size(btn, LV_SIZE_CONTENT, 64);
 	lv_obj_set_style_pad_left(btn, 12, 0);
@@ -163,7 +168,7 @@ static void refresh_accent_buttons(void) {
 	int active_accent = theme_get_accent();
 	// R1 fork 1.5.2: the accent is the standard theme's; a colour theme
 	// brings its own, so the circles rest greyed out under it.
-	bool standard = theme_get_palette() == THEME_PALETTE_STANDARD;
+	bool standard = true; // R1 fork 1.5.5-beta1: every theme takes the accent
 	if (accent_note) {
 		lv_obj_set_hidden(accent_note, standard);
 	}
@@ -276,12 +281,25 @@ static lv_obj_t *make_choice(lv_obj_t *parent, const char *text, bool dark) {
 	return btn;
 }
 
+// R1 fork 1.5.5-beta1: the play box on the home page.
+static lv_obj_t *home_box_toggle;
+
+static void home_box_cb(lv_event_t *e) {
+	(void)e;
+	homebox_set_enabled(lv_obj_has_state(home_box_toggle, LV_STATE_CHECKED));
+}
+
 void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(appearance_screen, cfg, "appearance");
 
 	// R1 fork 1.5.2: Appearance and Screen are one page, Display, the screen's
 	// own rows first.
 	settings_build_screen_rows(container, appearance_screen);
+
+	settingsrow_toggle(container, "homebox_option", &home_box_toggle, home_box_cb);
+	if (homebox_enabled()) {
+		lv_obj_add_state(home_box_toggle, LV_STATE_CHECKED);
+	}
 
 	// One tall card: the option's name on top, the two choices under it.
 	lv_obj_t *card = lv_obj_create(container);
@@ -314,25 +332,15 @@ void appearance_init(gui_config_t *cfg) {
 
 	btn_dark = make_choice(row, "appearance_dark", true);
 	btn_light = make_choice(row, "appearance_light", false);
+	btn_sepia = make_choice(row, "appearance_palette_sepia", false);
+	lv_obj_remove_event_cb(btn_sepia, pick_cb);
+	lv_obj_add_event_cb(btn_sepia, palette_pick_cb, LV_EVENT_CLICKED, (void *)(intptr_t)THEME_PALETTE_SEPIA);
+	// Three pills across 480 px: a little narrower than the pair was.
+	lv_obj_set_style_pad_hor(btn_dark, 26, 0);
+	lv_obj_set_style_pad_hor(btn_light, 26, 0);
+	lv_obj_set_style_pad_hor(btn_sepia, 26, 0);
 
-	// R1 fork 1.4.2: the colour themes, under the pair, in the same card.
-	lv_obj_t *palette_name = lv_label_create(card);
-	lv_label_set_text(palette_name, tr("appearance_palette"));
-	lv_obj_add_style(palette_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(palette_name, &font_ui_24, 0);
-
-	lv_obj_t *palette_row = lv_obj_create(card);
-	lv_obj_set_size(palette_row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(palette_row, 0, 0);
-	lv_obj_set_style_border_width(palette_row, 0, 0);
-	lv_obj_set_style_pad_all(palette_row, 0, 0);
-	lv_obj_set_style_pad_gap(palette_row, 10, 0);
-	lv_obj_set_scrollable(palette_row, false);
-	lv_obj_set_flex_flow(palette_row, LV_FLEX_FLOW_ROW_WRAP);
-	lv_obj_set_flex_align(palette_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-	for (int i = 0; i < THEME_PALETTE_COUNT; i++) {
-		btn_palette[i] = make_palette_choice(palette_row, i);
-	}
+	// R1 fork 1.5.5-beta1: the colour-theme row is gone; Sepia is a pill above.
 
 	// A second card: where the clock sits in the status bar.
 	lv_obj_t *clock_card = lv_obj_create(container);
@@ -413,19 +421,7 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(accent_note, &font_ui_22, 0);
 	lv_label_set_text(accent_note, tr("appearance_accent_standard_only"));
 
-	// Straight under the accent, because it is what the tint is made from: the
-	// same hue carried across the backgrounds, the cards and the status bar.
-	settingsrow_toggle(container, "appearance_dynamic_tint", &tint_toggle, dynamic_tint_cb);
-	if (theme_dynamic_tint()) {
-		lv_obj_add_state(tint_toggle, LV_STATE_CHECKED);
-	}
-
-	lv_obj_t *tint_note = lv_label_create(container);
-	lv_label_set_long_mode(tint_note, LV_LABEL_LONG_WRAP);
-	lv_obj_set_width(tint_note, lv_pct(100));
-	lv_obj_add_style(tint_note, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(tint_note, &font_ui_22, 0);
-	lv_label_set_text(tint_note, tr("appearance_dynamic_tint_note"));
+	// R1 fork 1.5.5-beta1: the dynamic tint is retired.
 
 	// The picture shown while the player boots, which follows the theme and
 	// the accent unless one of the user's own is chosen.

@@ -13,6 +13,8 @@
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/library/filespage.h"
 #include "src/gui/shell/gridpage.h"
+#include "src/gui/shell/homebox.h"
+#include "src/gui/shell/iconpacks.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/morepage.h"
@@ -164,6 +166,58 @@ static void order_save(void) {
 	config_save();
 }
 
+// R1 fork 1.5.5-beta1: with the play box on, the tiles go under it, three
+// across in two rows, their pictures shown smaller.
+#define BOXED_COLUMNS 3
+#define BOXED_ROWS 2
+#define BOXED_ICON 96
+#define BOXED_GAP 14 // gridpage.c's GRID_GAP
+
+static void fit_boxed_icons(void) {
+	if (!tile_grid || !homebox_enabled()) {
+		return;
+	}
+	uint32_t n = lv_obj_get_child_count(tile_grid);
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *tile = lv_obj_get_child(tile_grid, (int32_t)i);
+		lv_obj_t *icon = tile && lv_obj_get_child_count(tile) > 0 ? lv_obj_get_child(tile, 0) : NULL;
+		const lv_image_dsc_t *line = icon ? lv_obj_get_user_data(icon) : NULL;
+		if (!line) {
+			continue;
+		}
+		const lv_image_dsc_t *shown = line;
+		iconpacks_lookup(line, iconpacks_current(), &shown, NULL);
+		uint32_t w = shown->header.w ? shown->header.w : BOXED_ICON;
+		iconpacks_apply(icon, line, (uint32_t)(LV_SCALE_NONE * BOXED_ICON / w));
+		lv_obj_set_size(icon, BOXED_ICON, BOXED_ICON);
+		lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
+	}
+}
+
+static void layout_home(void) {
+	if (!tile_grid || !grid_cfg) {
+		return;
+	}
+	int top = grid_cfg->top_bar_height;
+	bool boxed = homebox_enabled();
+	int grid_top = boxed ? top + HOMEBOX_HEIGHT : top;
+	int grid_h = grid_cfg->screen_height - grid_top;
+	lv_obj_set_height(tile_grid, grid_h);
+	lv_obj_align(tile_grid, LV_ALIGN_TOP_LEFT, 0, grid_top);
+	if (!boxed) {
+		return;
+	}
+	int usable_w = grid_cfg->screen_width - 2 * grid_cfg->padding;
+	int usable_h = grid_h - 2 * grid_cfg->padding;
+	int tile_w = (usable_w - (BOXED_COLUMNS - 1) * BOXED_GAP) / BOXED_COLUMNS;
+	int tile_h = (usable_h - (BOXED_ROWS - 1) * BOXED_GAP) / BOXED_ROWS;
+	uint32_t n = lv_obj_get_child_count(tile_grid);
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_set_size(lv_obj_get_child(tile_grid, (int32_t)i), tile_w, tile_h);
+	}
+	fit_boxed_icons();
+}
+
 static void rebuild_tiles(void) {
 	if (!tile_grid || !grid_cfg) {
 		return;
@@ -174,6 +228,18 @@ static void rebuild_tiles(void) {
 		entries[i] = TILES[in_use[i]].entry;
 	}
 	gridpage_set_entries(tile_grid, grid_cfg, entries, in_use_n, 2, 3, false);
+	layout_home();
+}
+
+void homebox_set_enabled(bool on) {
+	if (on == homebox_enabled()) {
+		return;
+	}
+	config_set_bool("ui", "home_play_box", on);
+	config_save();
+	homebox_forget_cache(); // homebox_enabled() caches the choice
+	homebox_show(on);
+	rebuild_tiles();
 }
 
 int home_tiles_in_use_count(void) {
@@ -256,5 +322,8 @@ void main_menu_init(gui_config_t *cfg) {
 	// say so on their own page. Built empty and filled from the saved choice.
 	grid_cfg = cfg;
 	tile_grid = gridpage_build(main_menu_screen, cfg, NULL, 0, 2, 3, false);
+	homebox_init(main_menu_screen, cfg->top_bar_height);
+	// A pack change repaints the tiles at full size; this puts them back.
+	iconpacks_register_refresh(fit_boxed_icons);
 	rebuild_tiles();
 }

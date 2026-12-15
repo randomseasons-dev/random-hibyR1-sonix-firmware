@@ -23,13 +23,14 @@ lv_style_t theme_style_slider_track;   // a slider's unfilled part
 // #303030 (white at 8%% over the window), accent blue #3584e4. Secondary text
 // is white at 55%%, flattened against the card colour.
 static theme_palette_t palette_dark = {
-	.screen_bg = LV_COLOR_MAKE(36, 36, 36),
-	.surface = LV_COLOR_MAKE(48, 48, 48),
-	.surface_pressed = LV_COLOR_MAKE(64, 64, 64),
-	.panel = LV_COLOR_MAKE(30, 30, 30),
-	.cover_bg = LV_COLOR_MAKE(30, 30, 30),
-	.text_primary = LV_COLOR_MAKE(255, 255, 255),
-	.text_secondary = LV_COLOR_MAKE(160, 160, 160),
+	// R1 fork 1.5.5-beta1: softer -- a warm charcoal, off-white text.
+	.screen_bg = LV_COLOR_MAKE(32, 31, 30),
+	.surface = LV_COLOR_MAKE(46, 45, 44),
+	.surface_pressed = LV_COLOR_MAKE(62, 61, 59),
+	.panel = LV_COLOR_MAKE(28, 27, 26),
+	.cover_bg = LV_COLOR_MAKE(28, 27, 26),
+	.text_primary = LV_COLOR_MAKE(236, 234, 230),
+	.text_secondary = LV_COLOR_MAKE(156, 153, 148),
 	.accent = LV_COLOR_MAKE(53, 132, 228),
 	.dark = true,
 };
@@ -40,13 +41,15 @@ static theme_palette_t palette_light = {
 	// The window is pushed further from white than stock Adwaita's #fafafa:
 	// on this panel white cards on a #fafafa window are indistinguishable, so
 	// the window is a light grey and the pressed state a step deeper.
-	.screen_bg = LV_COLOR_MAKE(236, 237, 240),
-	.surface = LV_COLOR_MAKE(255, 255, 255),
-	.surface_pressed = LV_COLOR_MAKE(221, 223, 228),
-	.panel = LV_COLOR_MAKE(255, 255, 255),
-	.cover_bg = LV_COLOR_MAKE(224, 226, 230),
-	.text_primary = LV_COLOR_MAKE(50, 50, 50),
-	.text_secondary = LV_COLOR_MAKE(115, 115, 115),
+	// R1 fork 1.5.5-beta1: softer -- a warm light grey page, off-white cards,
+	// charcoal text (cards barely apart from the page).
+	.screen_bg = LV_COLOR_MAKE(232, 230, 227),
+	.surface = LV_COLOR_MAKE(246, 245, 243),
+	.surface_pressed = LV_COLOR_MAKE(220, 218, 214),
+	.panel = LV_COLOR_MAKE(246, 245, 243),
+	.cover_bg = LV_COLOR_MAKE(222, 220, 216),
+	.text_primary = LV_COLOR_MAKE(60, 59, 57),
+	.text_secondary = LV_COLOR_MAKE(126, 123, 119),
 	.accent = LV_COLOR_MAKE(53, 132, 228),
 	.dark = false,
 };
@@ -121,6 +124,13 @@ static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
 };
 static int palette_index; // THEME_PALETTE_STANDARD: the dark / light pair
 
+// R1 fork 1.5.5-beta1: three themes only -- Light, Dark (the standard pair) and
+// Sepia; OLED, Midnight and Forest are retired (a saved one opens as Dark) and
+// every theme takes the accent the user picked.
+static bool palette_retired(int index) {
+	return index == THEME_PALETTE_OLED || index == THEME_PALETTE_MIDNIGHT || index == THEME_PALETTE_FOREST;
+}
+
 // Whether the dark preset is the chosen one, kept apart from `active` because
 // with the dynamic tint on `active` points at a derived copy rather than at
 // either preset.
@@ -140,12 +150,14 @@ static theme_palette_t *active = &palette_dark;
 // The accent presets, Adwaita's named accents, ordered as requested: blue
 // (the default), then warm to cool -- orange, yellow, green, purple, pink.
 static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
-	LV_COLOR_MAKE(53, 132, 228), // blue (#3584e4, the default)
-	LV_COLOR_MAKE(230, 97, 0),   // orange, R1 fork 1.5.4: a deeper orange (#e66100) that reads on light pages
-	LV_COLOR_MAKE(229, 165, 10), // yellow (#e5a50a)
-	LV_COLOR_MAKE(46, 194, 126), // green (#2ec27e)
-	LV_COLOR_MAKE(145, 65, 172), // purple (#9141ac)
-	LV_COLOR_MAKE(213, 97, 153), // pink (#d56199)
+	// R1 fork 1.5.5-beta1: softened, less saturated, so the accent sits on
+	// the small things (buttons, progress, switches) without shouting.
+	LV_COLOR_MAKE(74, 128, 196),  // blue
+	LV_COLOR_MAKE(214, 104, 72),  // orange: a soft terracotta-coral
+	LV_COLOR_MAKE(206, 158, 56),  // yellow: mustard
+	LV_COLOR_MAKE(72, 150, 108),  // green: sage-leaf
+	LV_COLOR_MAKE(134, 98, 170),  // purple
+	LV_COLOR_MAKE(200, 98, 132),  // pink: rose
 };
 static int accent_index;
 
@@ -219,15 +231,14 @@ static lv_color_t tint_with(lv_color_t c, lv_color_t accent, float strength) {
 // Points `active` at the chosen preset, or at a tinted copy of it.
 static void rebuild_active(void) {
 	theme_palette_t *base = dark_selected ? &palette_dark : &palette_light;
-	if (palette_index > THEME_PALETTE_STANDARD && palette_index < THEME_PALETTE_COUNT) {
-		// R1 fork 1.5.2: a named theme keeps its own colours; the accent
-		// picker is the standard theme's.
+	if (palette_index == THEME_PALETTE_SEPIA) {
 		base = &palette_named[palette_index];
-	} else {
-		base->fill = base->accent;
-		base->toggle = base->accent;
-		base->select = base->accent;
 	}
+	// R1 fork 1.5.5-beta1: the user's accent in every theme.
+	base->accent = ACCENT_COLORS[accent_index];
+	base->fill = base->accent;
+	base->toggle = base->accent;
+	base->select = base->accent;
 
 	if (!dynamic_tint) {
 		active = base;
@@ -318,13 +329,18 @@ void theme_init(void) {
 	palette_dark.accent = ACCENT_COLORS[accent_index];
 	palette_light.accent = ACCENT_COLORS[accent_index];
 
-	dynamic_tint = config_get_bool("ui", "dynamic_tint", false);
+	// R1 fork 1.5.5-beta1: the tint is retired.
+	dynamic_tint = false;
 
 	// R1 fork 1.5.4: Standard unless chosen (1.5.3: Sepia), so the light page
 	// and the orange accent are what a first boot shows.
 	palette_index = (int)config_get_int("ui", "palette", THEME_PALETTE_STANDARD);
 	if (palette_index < 0 || palette_index >= THEME_PALETTE_COUNT) {
 		palette_index = THEME_PALETTE_STANDARD;
+	}
+	if (palette_retired(palette_index)) {
+		palette_index = THEME_PALETTE_STANDARD;
+		dark_selected = true;
 	}
 
 	rebuild_active();
@@ -390,7 +406,7 @@ static void refresh_all(void);
 int theme_get_palette(void) { return palette_index; }
 
 void theme_set_palette(int index) {
-	if (index < 0 || index >= THEME_PALETTE_COUNT) {
+	if (index < 0 || index >= THEME_PALETTE_COUNT || palette_retired(index)) {
 		index = THEME_PALETTE_STANDARD;
 	}
 	if (index == palette_index) {

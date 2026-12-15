@@ -957,8 +957,15 @@ static void cover_show(bool have_cover) {
 	}
 }
 
+// R1 fork 1.5.5-beta1: in a light theme the blurred sleeve is washed towards
+// white (cover_set_backdrop_light), so what sits on it is the theme's own dark
+// ink; in a dark theme it stays the white it always was.
+static lv_color_t over_ink(void) { return theme()->dark ? lv_color_white() : theme()->text_primary; }
+static lv_color_t over_dim(void) { return theme()->dark ? lv_color_make(200, 200, 200) : theme()->text_secondary; }
+
 static void set_over_cover(bool on) {
 	chrome_over_cover = on;
+	bool light_over = on && !theme()->dark;
 
 	lv_obj_t *const text_objs[] = {song_title_label, elapsed_label, remaining_label};
 	lv_obj_t *const dim_objs[] = {song_artist_label, format_label, queue_position_label};
@@ -969,7 +976,7 @@ static void set_over_cover(bool on) {
 			continue;
 		}
 		if (on) {
-			lv_obj_set_style_text_color(text_objs[i], lv_color_white(), 0);
+			lv_obj_set_style_text_color(text_objs[i], over_ink(), 0);
 		} else {
 			lv_obj_remove_local_style_prop(text_objs[i], LV_STYLE_TEXT_COLOR, 0);
 		}
@@ -979,7 +986,7 @@ static void set_over_cover(bool on) {
 			continue;
 		}
 		if (on) {
-			lv_obj_set_style_text_color(dim_objs[i], lv_color_make(200, 200, 200), 0);
+			lv_obj_set_style_text_color(dim_objs[i], over_dim(), 0);
 		} else {
 			lv_obj_remove_local_style_prop(dim_objs[i], LV_STYLE_TEXT_COLOR, 0);
 		}
@@ -989,7 +996,7 @@ static void set_over_cover(bool on) {
 			continue;
 		}
 		if (on) {
-			lv_obj_set_style_image_recolor(icon_objs[i], lv_color_white(), 0);
+			lv_obj_set_style_image_recolor(icon_objs[i], over_ink(), 0);
 			lv_obj_set_style_image_recolor_opa(icon_objs[i], LV_OPA_COVER, 0);
 		} else {
 			lv_obj_remove_local_style_prop(icon_objs[i], LV_STYLE_IMAGE_RECOLOR, 0);
@@ -1001,14 +1008,23 @@ static void set_over_cover(bool on) {
 	// as the brightest thing on screen. The one case it has to go dark is the
 	// light theme with no cover -- a white disc on a near-white panel is
 	// invisible.
+	// R1 fork 1.5.5-beta1: over a light-washed sleeve the disc is the accent
+	// with a white mark, as in the light players this follows.
 	if (play_btn) {
-		bool white_disc = on || theme()->dark;
-		lv_obj_set_style_bg_color(play_btn, white_disc ? lv_color_white() : theme()->surface_pressed, 0);
+		bool white_disc = (on || theme()->dark) && !light_over;
+		lv_color_t disc = light_over ? chrome_accent() : (white_disc ? lv_color_white() : theme()->surface_pressed);
+		lv_obj_set_style_bg_color(play_btn, disc, 0);
 		lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
 	}
 	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
+		lv_obj_set_style_image_recolor(play_btn_icon, light_over ? lv_color_white() : chrome_accent(), 0);
 		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+	}
+
+	// The bar's unfilled part: white at 30% reads on a dark page, the
+	// theme's ink on a light one (R1 fork 1.5.5-beta1).
+	if (progress_slider) {
+		lv_obj_set_style_bg_color(progress_slider, over_ink(), LV_PART_MAIN);
 	}
 
 	// The floating chevron parks over the artwork's top-left corner.
@@ -1719,11 +1735,11 @@ static void lyrics_look(bool on) {
 	lyrics_look_on = on;
 	// The words are white over a blurred sleeve, and in the theme's own
 	// colour over the page's own background where there is no picture.
-	lv_color_t ink = lyrics_backdrop() ? lv_color_white() : theme()->text_primary;
+	lv_color_t ink = lyrics_backdrop() ? over_ink() : theme()->text_primary;
 	lv_obj_set_style_text_color(lyrics_view, ink, 0);
 	lv_obj_set_style_text_color(lyrics_note, ink, 0);
 	lv_obj_set_style_text_color(lyrics_head_title, ink, 0);
-	lv_obj_set_style_text_color(lyrics_head_artist, lyrics_backdrop() ? lv_color_make(200, 200, 200) : theme()->text_secondary, 0);
+	lv_obj_set_style_text_color(lyrics_head_artist, lyrics_backdrop() ? over_dim() : theme()->text_secondary, 0);
 }
 
 // What travels with the sleeve: it goes out to the left as the words come in.
@@ -1803,7 +1819,7 @@ static void lyrics_find_sync(bool full) {
 	lyrics_find_make_room(layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
 	// The ink of the names beside it: white over the blurred sleeve, the
 	// theme's own over the page's background.
-	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? lv_color_white() : theme()->text_primary, 0);
+	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? over_ink() : theme()->text_primary, 0);
 	lv_obj_set_hidden(lyrics_find_btn, false);
 	lv_obj_move_foreground(lyrics_find_btn);
 }
@@ -3706,9 +3722,9 @@ static void player_refresh_theme(void) {
 
 	lv_obj_set_style_bg_color(cover_panel, theme()->cover_bg, 0);
 	lv_obj_set_style_image_recolor(cover_placeholder_icon, theme()->text_secondary, 0);
-	// The backdrop over a loaded cover is always the dark treatment -- same
-	// look in both themes; only the no-cover panel follows the theme.
-	cover_set_backdrop_light(false);
+	// R1 fork 1.5.5-beta1: the backdrop follows the theme -- washed towards
+	// white in a light one, darkened in a dark one.
+	cover_set_backdrop_light(!theme()->dark);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
 	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
@@ -5893,9 +5909,9 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_PRESS_LOST, NULL);
 	lv_obj_move_foreground(panel_edge);
 
-	// The backdrop over a loaded cover is always the dark treatment -- same
-	// look in both themes; only the no-cover panel follows the theme.
-	cover_set_backdrop_light(false);
+	// R1 fork 1.5.5-beta1: the backdrop follows the theme -- washed towards
+	// white in a light one, darkened in a dark one.
+	cover_set_backdrop_light(!theme()->dark);
 
 	// The status bar over the player, as it was left.
 	bar_height = (int)cfg->top_bar_height;

@@ -1,3 +1,4 @@
+#include "src/gui/shell/iconpacks.h"
 #include "hometiles.h"
 
 #include "lvgl/lvgl.h"
@@ -115,10 +116,12 @@ static void refresh(void) {
 		}
 		lv_obj_set_hidden(entries[i].row, false);
 		const lv_image_dsc_t *picture = home_tile_icon(row_button[i]);
-		lv_image_set_src(entries[i].icon, picture);
-		// The pictures are 112 or 128 px: all shown at the same size.
-		lv_image_set_scale(entries[i].icon,
-						   picture->header.w ? (uint32_t)(LV_SCALE_NONE * ICON_BOX / picture->header.w) : ICON_SCALE);
+		// The pictures are 112 or 128 px: all shown at the same size. R1 fork
+		// 1.5.4: in the chosen pack, whose pictures are all 112 px.
+		const lv_image_dsc_t *shown = picture;
+		iconpacks_lookup(picture, iconpacks_current(), &shown, NULL);
+		iconpacks_apply(entries[i].icon, picture,
+						shown->header.w ? (uint32_t)(LV_SCALE_NONE * ICON_BOX / shown->header.w) : ICON_SCALE);
 		lv_label_set_text(entries[i].name, tr(home_tile_tag(row_button[i])));
 	}
 
@@ -360,6 +363,7 @@ static void make_row(entry_t *entry, int width) {
 
 void hometiles_init(gui_config_t *cfg) {
 	hometiles_screen = lv_obj_create(NULL);
+	iconpacks_register_refresh(refresh); // R1 fork 1.5.4
 	lv_obj_add_style(hometiles_screen, &theme_style_screen, 0);
 
 	page = settingsrow_page(hometiles_screen, cfg, "hometiles_title");

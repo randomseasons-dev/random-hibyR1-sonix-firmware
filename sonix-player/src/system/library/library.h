@@ -293,6 +293,9 @@ typedef enum {
 							   // that have no year last -- which is why it is an
 							   // order of its own and not the one above read
 							   // backwards
+	LIBRARY_ORDER_ARTIST,	   // R1 fork 1.5.4: by artist name, each artist's
+							   // records kept together in their running order;
+							   // tracks with no artist last. All tracks only.
 } library_order_t;
 int library_for_each_ordered(library_list_t kind, library_filter_t filter, const char *value, library_order_t order,
 							 library_row_cb cb, void *user);
@@ -300,6 +303,8 @@ int library_for_each_ordered(library_list_t kind, library_filter_t filter, const
 // Looks a track's display title up by its file path (the scan stored it).
 // False when the file is not in the index; `out` untouched then.
 bool library_track_title(const char *path, char *out, size_t out_size);
+// R1 fork 1.5.4: the path of an artist's newest file, for the artist list's picture.
+bool library_artist_cover_path(bool album_artist, const char *name, char *out, size_t out_size);
 
 // Where each of `count` paths sits on its record, as the scan stored it: the
 // album, the disc (1 when the file has no disc tag) and the track number (0
@@ -799,11 +804,19 @@ typedef enum {
 typedef struct {
 	char name[128];
 	long plays;
+	char path[384]; // R1 fork 1.5.4: the group's most played track, for its cover
 } library_stat_row_t;
 
 // R1 fork 1.5.3: `since` is a Unix time; only plays from then on count (the
 // dated log, kept for about a year). 0 = everything ever counted.
 int library_stats_top(library_stat_t kind, long long since, library_stat_row_t *out, int max);
 bool library_stats_totals(long long since, long *plays, long *tracks, long *seconds);
+
+// R1 fork 1.5.4: listening time per output, per day. `day` is the local
+// midnight the seconds belong to; `output` one of LIBRARY_OUTPUT_*.
+enum { LIBRARY_OUTPUT_JACK, LIBRARY_OUTPUT_BLUETOOTH, LIBRARY_OUTPUT_WIRED_DAC, LIBRARY_OUTPUT_BT_DAC, LIBRARY_OUTPUT_COUNT };
+void library_output_time_add(long long day, int output, long seconds);
+// The outputs used since `since` (0 = all), most time first. Returns how many.
+int library_output_time_top(long long since, int *outputs, long *seconds, int max);
 
 #endif /* LIBRARY_H */

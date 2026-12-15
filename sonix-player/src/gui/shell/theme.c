@@ -141,7 +141,7 @@ static theme_palette_t *active = &palette_dark;
 // (the default), then warm to cool -- orange, yellow, green, purple, pink.
 static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
 	LV_COLOR_MAKE(53, 132, 228), // blue (#3584e4, the default)
-	LV_COLOR_MAKE(255, 120, 0),  // orange (#ff7800)
+	LV_COLOR_MAKE(230, 97, 0),   // orange, R1 fork 1.5.4: a deeper orange (#e66100) that reads on light pages
 	LV_COLOR_MAKE(229, 165, 10), // yellow (#e5a50a)
 	LV_COLOR_MAKE(46, 194, 126), // green (#2ec27e)
 	LV_COLOR_MAKE(145, 65, 172), // purple (#9141ac)
@@ -306,12 +306,12 @@ void theme_init(void) {
 	lv_style_set_bg_opa(&theme_style_slider_track, LV_OPA_40);
 	lv_style_set_radius(&theme_style_slider_track, LV_RADIUS_CIRCLE);
 
-	// Whatever was chosen last time. Dark is the default for a first boot.
-	dark_selected = config_get_bool("ui", "dark_theme", true);
+	// Whatever was chosen last time. R1 fork 1.5.4: light unless chosen.
+	dark_selected = config_get_bool("ui", "dark_theme", false);
 
 	// The accent as it was left; both palettes carry the same one.
-	// R1 fork 1.5.3: green unless chosen (was blue).
-	accent_index = (int)config_get_int("ui", "accent", 3);
+	// R1 fork 1.5.4: dark orange unless chosen (1.5.3: green).
+	accent_index = (int)config_get_int("ui", "accent", 1);
 	if (accent_index < 0 || accent_index >= THEME_ACCENT_COUNT) {
 		accent_index = 0;
 	}
@@ -320,8 +320,9 @@ void theme_init(void) {
 
 	dynamic_tint = config_get_bool("ui", "dynamic_tint", false);
 
-	// R1 fork 1.5.3: Sepia unless chosen (was Standard).
-	palette_index = (int)config_get_int("ui", "palette", THEME_PALETTE_SEPIA);
+	// R1 fork 1.5.4: Standard unless chosen (1.5.3: Sepia), so the light page
+	// and the orange accent are what a first boot shows.
+	palette_index = (int)config_get_int("ui", "palette", THEME_PALETTE_STANDARD);
 	if (palette_index < 0 || palette_index >= THEME_PALETTE_COUNT) {
 		palette_index = THEME_PALETTE_STANDARD;
 	}

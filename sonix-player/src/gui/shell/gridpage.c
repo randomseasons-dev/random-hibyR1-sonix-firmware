@@ -1,3 +1,4 @@
+#include "src/gui/shell/iconpacks.h"
 #include "gridpage.h"
 
 #include <stdlib.h>
@@ -53,7 +54,7 @@ void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, co
 		return;
 	}
 	if (icon) {
-		lv_image_set_src(lv_obj_get_child(tile, TILE_ICON_CHILD), icon);
+		iconpacks_apply(lv_obj_get_child(tile, TILE_ICON_CHILD), icon, LV_SCALE_NONE); // R1 fork 1.5.4
 	}
 	if (label) {
 		lv_label_set_text(lv_obj_get_child(tile, TILE_LABEL_CHILD), tr(label));
@@ -86,7 +87,8 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	// The tile artwork keeps its own colours, so unlike the interface glyphs it
 	// is not run through the theme's recolour.
 	lv_obj_t *icon = lv_image_create(tile);
-	lv_image_set_src(icon, entry->icon);
+	lv_obj_set_event_bubble(icon, true);
+	iconpacks_apply(icon, entry->icon, LV_SCALE_NONE); // R1 fork 1.5.4: in the chosen pack
 
 	// The caption wraps rather than running out of the tile: a translated label
 	// such as "Album-Interpreten" does not fit on one line. Centred, because a
@@ -152,6 +154,7 @@ lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t
 	lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
 
 	gridpage_set_entries(grid, cfg, entries, count, columns, rows, clear_corner_buttons);
+	iconpacks_register_grid(grid); // R1 fork 1.5.4: repainted when the pack changes
 
 	// The player can be pulled in from any tiled page.
 	player_sheet_attach_drag(grid, true);

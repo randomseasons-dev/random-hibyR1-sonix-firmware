@@ -232,6 +232,7 @@ typedef struct {
 	lv_obj_t *play_btn;	   // the circle-play corner button
 	lv_obj_t *play_menu;   // and the card it opens, one per screen
 	lv_obj_t *play_menu_random_album; // ...whose "albums in random order" row comes and goes
+	lv_obj_t *play_menu_queue_random; // R1 fork 1.5.4: "a random track/album to the queue"
 	lv_obj_t *sort_btn;	   // A-Z / Z-A
 	lv_obj_t *sort_icon;
 	lv_obj_t *album_btn;   // tracks screen only: group an artist's tracks by album
@@ -395,6 +396,7 @@ static unsigned sort_added_mask;
 // Which lists run by release year. Same shape again; a list is by year or by
 // date or by name, never two of them, and the direction bit says which way.
 static unsigned sort_year_mask;
+static unsigned sort_artist_mask; // R1 fork 1.5.4: track lists sorted by artist
 // The disc button on an artist's own lists: on, an artist opened as a track
 // list -- from the search, or from the Artists list with Album view off --
 // opens as their records instead.
@@ -513,6 +515,21 @@ static void sort_set_added(library_list_t kind, bool added) {
 	config_save();
 }
 
+static bool sort_is_artist(library_list_t kind) { return (sort_artist_mask & (1u << (unsigned)kind)) != 0; }
+
+static void sort_set_artist(library_list_t kind, bool on) {
+	unsigned was = sort_artist_mask;
+	if (on) {
+		sort_artist_mask |= 1u << (unsigned)kind;
+	} else {
+		sort_artist_mask &= ~(1u << (unsigned)kind);
+	}
+	if (was != sort_artist_mask) {
+		config_set_int("library", "sort_artist", (long)sort_artist_mask);
+		config_save();
+	}
+}
+
 static bool sort_is_year(library_list_t kind) { return (sort_year_mask & (1u << (unsigned)kind)) != 0; }
 
 static void sort_set_year(library_list_t kind, bool year) {
@@ -547,9 +564,17 @@ static bool sort_can_year(library_list_t kind, library_filter_t filter) {
 // Z-A and newest first are the ascending list read backwards; by year the
 // database runs it either way itself, so the rows without a year stay at the
 // end in both.
+// R1 fork 1.5.4: only the list of every track runs by artist.
+static bool sort_can_artist(library_list_t kind, library_filter_t filter) {
+	return kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NONE;
+}
+
 static void sort_order_for(library_list_t kind, library_filter_t filter, library_order_t *order, bool *desc) {
 	bool reversed = sort_is_desc(kind);
-	if (sort_can_year(kind, filter) && sort_is_year(kind)) {
+	if (sort_can_artist(kind, filter) && sort_is_artist(kind)) {
+		*order = LIBRARY_ORDER_ARTIST;
+		*desc = false;
+	} else if (sort_can_year(kind, filter) && sort_is_year(kind)) {
 		*order = reversed ? LIBRARY_ORDER_YEAR_DESC : LIBRARY_ORDER_YEAR;
 		*desc = false;
 	} else if (sort_can_date(kind, filter) && sort_is_added(kind)) {
@@ -887,6 +912,9 @@ static bool panel_shows_icons(const panel_t *p) {
 	switch (p->kind) {
 	case LIBRARY_LIST_ARTISTS:
 	case LIBRARY_LIST_ALBUM_ARTISTS:
+		// R1 fork 1.5.4: artists get a picture -- the cover of their newest
+		// file -- so the row carries the icon slot again.
+		return !p->from_paths;
 	case LIBRARY_LIST_GENRES:
 	case LIBRARY_LIST_YEARS:
 		return false;
@@ -1808,6 +1836,9 @@ static void row_bind(panel_t *p, row_t *row, int index) {
 	// loaded right now.
 	if (panel_shows_icons(p)) {
 		lv_obj_set_hidden(row->icon, false);
+		// R1 fork 1.5.4: artists' pictures are round, records stay square.
+		bool artist_list = p->kind == LIBRARY_LIST_ARTISTS || p->kind == LIBRARY_LIST_ALBUM_ARTISTS;
+		lv_obj_set_style_radius(row->icon, artist_list ? LV_RADIUS_CIRCLE : 0, 0);
 		if (row->has_thumb) {
 			row_show_cover(row, &row->thumb.dsc);
 		} else {
@@ -1873,7 +1904,9 @@ static void thumbs_update(panel_t *p) {
 			}
 
 			const char *source = NULL;
-			if (!row_at(p, row->index, NULL, &source)) {
+			const char *row_name = NULL;
+			char artist_path[512];
+			if (!row_at(p, row->index, &row_name, &source)) {
 				// The list went stale under the row: the next window_update()
 				// reads it again and binds the row anew. Not "no artwork".
 				if (!p->from_paths && library_index_stale(p->ix)) {
@@ -1882,6 +1915,18 @@ static void thumbs_update(panel_t *p) {
 				}
 				row->thumb_settled = true;
 				continue;
+			}
+			// R1 fork 1.5.4: an artist row has no file of its own; its newest
+			// file's cover stands for it. Looked up once, when the row first
+			// asks.
+			if (!source && !row->thumb_requested && row_name &&
+				(p->kind == LIBRARY_LIST_ARTISTS || p->kind == LIBRARY_LIST_ALBUM_ARTISTS) &&
+				library_artist_cover_path(p->kind == LIBRARY_LIST_ALBUM_ARTISTS, row_name, artist_path,
+										  sizeof(artist_path))) {
+				source = artist_path;
+			}
+			if (!source && row->thumb_requested) {
+				source = row->thumb_path; // already asked for under this path
 			}
 			if (!source) {
 				row->thumb_settled = true; // nothing to load art from
@@ -2471,7 +2516,9 @@ static void sort_icon_paint(panel_t *p) {
 		return;
 	}
 	bool desc = sort_is_desc(p->kind);
-	if (sort_by_year(p)) {
+	if (sort_can_artist(p->kind, p->filter) && sort_is_artist(p->kind)) {
+		lv_image_set_src(p->sort_icon, &icon_artist); // R1 fork 1.5.4
+	} else if (sort_by_year(p)) {
 		lv_image_set_src(p->sort_icon, desc ? &icon_sort_year_desc : &icon_sort_year_asc);
 	} else if (sort_by_date(p)) {
 		lv_image_set_src(p->sort_icon, desc ? &icon_sort_date_new : &icon_sort_date_old);
@@ -3019,6 +3066,7 @@ typedef enum {
 	SORT_ADDED_OLD,
 	SORT_YEAR_UP,
 	SORT_YEAR_DOWN,
+	SORT_ARTIST, // R1 fork 1.5.4: all tracks only
 	SORT_CHOICES,
 } sort_choice_t;
 
@@ -3030,6 +3078,7 @@ static void sort_picked(void *user) {
 		return;
 	}
 	sort_choice_t choice = (sort_choice_t)(intptr_t)user;
+	sort_set_artist(p->kind, choice == SORT_ARTIST);
 	sort_set_added(p->kind, choice == SORT_ADDED_NEW || choice == SORT_ADDED_OLD);
 	sort_set_year(p->kind, choice == SORT_YEAR_UP || choice == SORT_YEAR_DOWN);
 	sort_set_desc(p->kind, choice == SORT_NAME_ZA || choice == SORT_ADDED_NEW || choice == SORT_YEAR_DOWN);
@@ -3051,7 +3100,9 @@ static void sort_clicked_cb(lv_event_t *e) {
 
 	bool desc = sort_is_desc(p->kind);
 	sort_choice_t current = desc ? SORT_NAME_ZA : SORT_NAME_AZ;
-	if (sort_by_year(p)) {
+	if (sort_can_artist(p->kind, p->filter) && sort_is_artist(p->kind)) {
+		current = SORT_ARTIST;
+	} else if (sort_by_year(p)) {
 		current = desc ? SORT_YEAR_DOWN : SORT_YEAR_UP;
 	} else if (sort_by_date(p)) {
 		current = desc ? SORT_ADDED_NEW : SORT_ADDED_OLD;
@@ -3061,8 +3112,11 @@ static void sort_clicked_cb(lv_event_t *e) {
 		[SORT_NAME_AZ] = "medialist_sort_name_az",	   [SORT_NAME_ZA] = "medialist_sort_name_za",
 		[SORT_ADDED_NEW] = "medialist_sort_added_new", [SORT_ADDED_OLD] = "medialist_sort_added_old",
 		[SORT_YEAR_UP] = "medialist_sort_year_up",	   [SORT_YEAR_DOWN] = "medialist_sort_year_down",
+		[SORT_ARTIST] = "medialist_sort_artist",
 	};
-	int n = sort_can_year(p->kind, p->filter) ? SORT_CHOICES : SORT_YEAR_UP;
+	int n = sort_can_artist(p->kind, p->filter) ? SORT_CHOICES
+			: sort_can_year(p->kind, p->filter) ? SORT_ARTIST
+												 : SORT_YEAR_UP;
 	popover_item_t items[SORT_CHOICES];
 	for (int i = 0; i < n; i++) {
 		items[i] = (popover_item_t){labels[i], sort_picked, (void *)(intptr_t)i, i == (int)current};
@@ -3303,8 +3357,20 @@ static void play_menu_sequence_cb(lv_event_t *e) {
 
 // One of the list's tracks, chosen at random, put after what is playing.
 // Reads the one row it needs out of the handle rather than the whole list.
+// R1 fork 1.5.4: on a list of records, the random pick is a whole record.
+static bool queue_random_is_album(const panel_t *p) {
+	return p && p->kind == LIBRARY_LIST_ALBUMS && !p->from_paths;
+}
+
 static void queue_random_track(panel_t *p) {
 	if (!p) {
+		return;
+	}
+	if (queue_random_is_album(p)) {
+		if (device_state_queue_random_album(p->filter, p->filter_value[0] ? p->filter_value : NULL) > 0) {
+			device_state_queue_changed();
+			toast_success("medialist_random_album_queued");
+		}
 		return;
 	}
 
@@ -3418,10 +3484,11 @@ static void play_menu_build(panel_t *p) {
 	lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	play_menu_row(card, "medialist_play_in_random_order", play_menu_shuffle_cb);
+	// R1 fork 1.5.4: in order first, then at random.
 	play_menu_row(card, "medialist_play_in_sequence", play_menu_sequence_cb);
+	play_menu_row(card, "medialist_play_in_random_order", play_menu_shuffle_cb);
 	p->play_menu_random_album = play_menu_row(card, "medialist_play_albums_in_random_order", play_menu_random_album_cb);
-	play_menu_row(card, "medialist_queue_random_track", play_menu_random_track_cb);
+	p->play_menu_queue_random = play_menu_row(card, "medialist_queue_random_track", play_menu_random_track_cb);
 }
 
 static void play_menu_clicked_cb(lv_event_t *e) {
@@ -3438,6 +3505,9 @@ static void play_menu_clicked_cb(lv_event_t *e) {
 	bool random_albums = p->kind == LIBRARY_LIST_ALBUMS && !p->from_paths && p->count >= 2 &&
 						 device_state_album_chaining();
 	lv_obj_set_hidden(p->play_menu_random_album, !random_albums);
+	// R1 fork 1.5.4: a whole record on a list of records, a track elsewhere.
+	lv_label_set_text(lv_obj_get_child(p->play_menu_queue_random, 0),
+					  tr(queue_random_is_album(p) ? "medialist_queue_random_album" : "medialist_queue_random_track"));
 	play_menu_panel = p;
 	lv_obj_set_hidden(p->play_menu, false);
 	lv_obj_move_foreground(p->play_menu);
@@ -5029,7 +5099,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 		lv_obj_set_style_image_recolor(lv_obj_get_child(p->reverse_btn, 0),
 									   fav_reversed ? theme()->accent : theme()->text_primary, 0);
 	}
-	bool by_date = sort_by_date(p) || sort_by_year(p);
+	// R1 fork 1.5.4: by artist is not by title either, so no letter strip.
+	bool by_date = sort_by_date(p) || sort_by_year(p) || (sort_can_artist(p->kind, p->filter) && sort_is_artist(p->kind));
 	sort_icon_paint(p);
 	lv_obj_move_foreground(p->corner);
 
@@ -5227,6 +5298,7 @@ void medialist_init(gui_config_t *cfg) {
 	sort_desc_mask = (unsigned)config_get_int("library", "sort_desc", 0);
 	sort_added_mask = (unsigned)config_get_int("library", "sort_added", 0);
 	sort_year_mask = (unsigned)config_get_int("library", "sort_year", 0);
+	sort_artist_mask = (unsigned)config_get_int("library", "sort_artist", 0);
 	artist_records = config_get_int("library", "artist_records", 0) != 0;
 	load_view_settings();
 	fav_reversed = config_get_int("library", "fav_reversed", 0) != 0;

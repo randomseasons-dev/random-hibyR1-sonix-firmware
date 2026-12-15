@@ -1299,6 +1299,39 @@ bool device_state_play_random_album(library_filter_t filter, const char *value) 
 	return true;
 }
 
+// R1 fork 1.5.4: one record of the list at random, all its tracks added to the
+// queue in their order. Nothing else changes: what plays keeps playing. Returns
+// how many tracks were added (0 when there was nothing to add).
+int device_state_queue_random_album(library_filter_t filter, const char *value) {
+	library_index_t *ix =
+		library_index_open(LIBRARY_LIST_ALBUMS, filter, value && value[0] ? value : NULL, LIBRARY_ORDER_DEFAULT, false);
+	int count = library_index_count(ix);
+	if (count <= 0) {
+		library_index_close(ix);
+		return 0;
+	}
+	seed_random_once();
+	char album[256] = "";
+	library_index_window(ix, count > 1 ? rand() % count : 0, 1, album_value_cb, album);
+	library_index_close(ix);
+	if (!album[0]) {
+		return 0;
+	}
+
+	album_tracks_t tracks = {NULL, 0, 0};
+	library_for_each_ordered(LIBRARY_LIST_TRACKS, LIBRARY_FILTER_ALBUM, album, LIBRARY_ORDER_DEFAULT, album_track_cb,
+							 &tracks);
+	int added = 0;
+	for (int i = 0; i < tracks.count; i++) {
+		if (playlist_enqueue(tracks.paths[i])) {
+			added++;
+		}
+		free(tracks.paths[i]);
+	}
+	free(tracks.paths);
+	return added;
+}
+
 // The record after `current` when the queue is one the random order started:
 // another at random going forward, the one before going back. False when the
 // queue is not one of those records, which leaves the step to the order by name.

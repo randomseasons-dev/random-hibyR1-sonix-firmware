@@ -270,6 +270,8 @@ bool btstack_select_codec_dir(const char *address, bool receiving, const char *c
 // nothing resends what the other end had already set.
 bool btstack_pcm_volume_get(const char *address, bool receiving, int *out);
 bool btstack_pcm_volume_set(const char *address, bool receiving, int volume);
+// R1 fork 1.5.4: bluealsa scales this PCM by its own (AVRCP) volume level.
+bool btstack_pcm_soft_volume(const char *address, bool receiving, bool on);
 bool btstack_select_codec(const char *address, const char *codec);
 
 // One line describing the audio path bluealsa has actually built: the codec it

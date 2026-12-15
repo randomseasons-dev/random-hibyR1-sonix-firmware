@@ -128,6 +128,7 @@ typedef enum {
 	JOB_RX_INFO,   // re-read what a device streaming to this one is sending
 	JOB_RX_CODEC,  // text: the codec to move the incoming stream onto
 	JOB_MEDIA,	   // text: an AVRCP member to send to that device
+	JOB_RECONNECT, // R1 fork 1.5.4: one more go back to the last device
 } job_type_t;
 
 // `text` is a codec name for JOB_SET_CODEC and an AVRCP member for JOB_MEDIA.
@@ -2170,6 +2171,26 @@ static bool reconnect_should_stop(const char *mac) {
 	return user_waiting;
 }
 
+// R1 fork 1.5.4: every paired device marked trusted. A device paired before the
+// trust step existed, or by another firmware, is not, and bluez then refuses
+// its own attempts to come back -- the headphones switched on later never
+// reconnect by themselves. Only the paired list, which the user chose.
+static void trust_paired_devices(void) {
+	char macs[BT_MAX_DEVICES][BT_MAC_MAX];
+	int n = 0;
+	pthread_mutex_lock(&lock);
+	for (int i = 0; i < g_paired_count && n < BT_MAX_DEVICES; i++) {
+		if (!g_paired[i].trusted) {
+			snprintf(macs[n++], BT_MAC_MAX, "%s", g_paired[i].mac);
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	for (int i = 0; i < n; i++) {
+		fprintf(stderr, "bluetooth: %s was paired but not trusted; trusting it\n", macs[i]);
+		btstack_trust(macs[i], true);
+	}
+}
+
 static void reconnect_last(void) {
 	char mac[BT_MAC_MAX];
 	snprintf(mac, sizeof(mac), "%s", config_get("wireless", BT_LAST_DEVICE_KEY, ""));
@@ -2451,6 +2472,7 @@ static void do_power(bool on, bool deliberate) {
 		pthread_mutex_unlock(&lock);
 
 		refresh_devices();
+		trust_paired_devices();
 
 		// The radio is up and the list on screen is real, so the page stops
 		// saying "turning on" here rather than at the end.
@@ -2831,6 +2853,11 @@ static void do_set_receiver_codec(const char *codec) {
 	set_op(done ? BT_OP_OK : BT_OP_FAILED, codec);
 }
 
+// R1 fork 1.5.4: the receiving PCM SoftVolume was last switched on for (cleared
+// when the sender goes, so a reconnect sets it again on the new PCM).
+static char soft_mac[BT_MAC_MAX];
+static char soft_codec[BT_CODEC_NAME_MAX];
+
 static void do_read_receiver(void) {
 	char mac[BT_MAC_MAX];
 	btstack_stream_t info;
@@ -2845,8 +2872,17 @@ static void do_read_receiver(void) {
 	// momentarily unreadable is not a device that stopped playing.
 	if (sending) {
 		btstack_refresh_media_status(mac);
+		// R1 fork 1.5.4: the sender's volume slider scales the sound. Set on
+		// every read, since a codec change builds a new PCM.
+		if (have && (strcasecmp(soft_mac, mac) != 0 || strcmp(soft_codec, info.codec) != 0)) {
+			if (btstack_pcm_soft_volume(mac, true, true)) {
+				snprintf(soft_mac, sizeof(soft_mac), "%s", mac);
+				snprintf(soft_codec, sizeof(soft_codec), "%s", info.codec);
+			}
+		}
 	} else {
 		btstack_forget_media();
+		soft_mac[0] = '\0';
 	}
 
 	pthread_mutex_lock(&lock);
@@ -3227,6 +3263,18 @@ static void *bluetooth_worker(void *arg) {
 				refresh_devices();
 				break;
 
+			case JOB_RECONNECT: {
+				// Only on a radio that is up, with no headphones already back.
+				char sink[BT_MAC_MAX];
+				pthread_mutex_lock(&lock);
+				bool up = g_enabled && g_state == BT_STATE_ON;
+				pthread_mutex_unlock(&lock);
+				if (up && !btstack_audio_sink(sink, sizeof(sink))) {
+					reconnect_last();
+				}
+				break;
+			}
+
 			case JOB_PAIR:
 				name_for(job.mac, name, sizeof(name));
 				set_op_kind(BT_OPKIND_PAIR, name);
@@ -3472,6 +3520,39 @@ void bluetooth_notify_resume(void) {
 	// the bring-up runs whatever it finds, which is what a resume needs, and
 	// then goes back to the headphones.
 	job_t job = {.type = JOB_POWER, .arg_int = 1};
+	post_job(&job);
+}
+
+// R1 fork 1.5.4: one more go back to the last device, for headphones switched
+// on after the radio came up. At most once every 90 seconds, and never on top
+// of a power job (which goes back to them itself).
+#define TRY_RECONNECT_GAP_MS 90000
+void bluetooth_try_reconnect(void) {
+	static uint32_t last_ms;
+	static bool tried;
+	if (!worker_running) {
+		return;
+	}
+	uint32_t now = now_ms();
+	if (tried && now - last_ms < TRY_RECONNECT_GAP_MS) {
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	bool ok = g_enabled && g_state == BT_STATE_ON && !g_busy && !queue_has(JOB_POWER) && !queue_has(JOB_RECONNECT);
+	pthread_mutex_unlock(&lock);
+	if (!ok) {
+		return;
+	}
+	char sink[BT_MAC_MAX];
+	if (btstack_audio_sink(sink, sizeof(sink))) {
+		return; // already back
+	}
+	if (!config_get("wireless", BT_LAST_DEVICE_KEY, "")[0]) {
+		return;
+	}
+	tried = true;
+	last_ms = now;
+	job_t job = {.type = JOB_RECONNECT};
 	post_job(&job);
 }
 

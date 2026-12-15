@@ -13,6 +13,7 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/settings/kblayoutpage.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/iconpacks.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
 #include "src/gui/settings/remap.h"
@@ -517,6 +518,24 @@ static void build_screenshot_card(lv_obj_t *container) {
 	}
 }
 
+// R1 fork 1.5.4: the tile icon pack -- Line, Minimal or Tiles -- for every tile
+// page at once.
+static lv_obj_t *icon_pack_pill[ICONPACK_COUNT];
+
+static void refresh_icon_pack_pills(void) {
+	for (int i = 0; i < ICONPACK_COUNT; i++) {
+		settingsrow_pill_active(icon_pack_pill[i], i == iconpacks_current());
+	}
+}
+
+static void icon_pack_cb(lv_event_t *e) {
+	if (switcher_back_drag_active()) {
+		return;
+	}
+	iconpacks_set((int)(intptr_t)lv_event_get_user_data(e));
+	refresh_icon_pack_pills();
+}
+
 void settings_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(settings_screen, cfg, "settings");
 	// R1 fork 1.4.4: the installed version beside the heading, "Settings 1.4.4".
@@ -532,6 +551,13 @@ void settings_init(gui_config_t *cfg) {
 	// In groups, like Music: how it looks, how it is driven, the device.
 	settingsrow_heading(container, "settings_section_personal");
 	settingsrow_add(container, "appearance", NULL, switch_screen_cb, appearance_screen);
+	lv_obj_t *icon_pills;
+	settingsrow_pills(container, "settings_icon_style", &icon_pills);
+	icon_pack_pill[ICONPACK_LINE] = settingsrow_pill(icon_pills, "settings_icon_line", ICONPACK_LINE, icon_pack_cb);
+	icon_pack_pill[ICONPACK_MINIMAL] =
+		settingsrow_pill(icon_pills, "settings_icon_minimal", ICONPACK_MINIMAL, icon_pack_cb);
+	icon_pack_pill[ICONPACK_TILES] = settingsrow_pill(icon_pills, "settings_icon_tiles", ICONPACK_TILES, icon_pack_cb);
+	refresh_icon_pack_pills();
 	// R1 fork: English only, so there is no Language row.
 
 	settingsrow_heading(container, "settings_section_controls");

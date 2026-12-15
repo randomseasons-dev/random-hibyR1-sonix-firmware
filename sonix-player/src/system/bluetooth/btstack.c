@@ -1849,6 +1849,32 @@ bool btstack_pcm_volume_set(const char *address, bool receiving, int volume) {
 	return ok;
 }
 
+// R1 fork 1.5.4: bluealsa's own scaling on one PCM. bluealsa runs with
+// --a2dp-volume (native volume), so on the receiving side the level the sender
+// sets over AVRCP was stored on the PCM but never applied to the samples: the
+// phone's volume did nothing. With SoftVolume on, bluealsa scales the incoming
+// stream by that level, so the R1's own volume stays the ceiling.
+bool btstack_pcm_soft_volume(const char *address, bool receiving, bool on) {
+	pthread_mutex_lock(&lock);
+	dbus_conn_t *c = conn;
+	pthread_mutex_unlock(&lock);
+
+	char path[OBJECT_PATH_MAX];
+	if (!c || !pcm_path_dir(address, receiving, path, sizeof(path))) {
+		return false;
+	}
+	dbus_writer_t *w = dbus_call_begin(c, BALSA_SERVICE, path, PROPS_IFACE, "Set", "ssv");
+	dbus_w_string(w, BALSA_PCM_IFACE);
+	dbus_w_string(w, "SoftVolume");
+	dbus_w_variant_bool(w, on);
+	char err[DBUS_NAME_MAX];
+	bool ok = dbus_call_send(c, CALL_MS, err, sizeof(err));
+	if (!ok) {
+		fprintf(stderr, "btstack: SoftVolume not set on %s: %s\n", path, err[0] ? err : "no reply");
+	}
+	return ok;
+}
+
 // The headphone direction, which is what everything but the receiver page asks
 // about.
 int btstack_codecs(const char *address, char out[][BT_CODEC_NAME_MAX], int max, char *selected, size_t selected_size) {

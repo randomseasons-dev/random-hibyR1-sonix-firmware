@@ -1,3 +1,4 @@
+#include "src/gui/shell/iconpacks.h"
 #include "musictiles.h"
 
 #include "lvgl/lvgl.h"
@@ -113,7 +114,7 @@ static void refresh(void) {
 			continue;
 		}
 		lv_obj_set_hidden(entries[i].row, false);
-		lv_image_set_src(entries[i].icon, music_tile_icon(row_button[i]));
+		iconpacks_apply(entries[i].icon, music_tile_icon(row_button[i]), ICON_SCALE); // R1 fork 1.5.4
 		lv_label_set_text(entries[i].name, tr(music_tile_tag(row_button[i])));
 	}
 
@@ -353,6 +354,7 @@ static void make_row(entry_t *entry, int width) {
 
 void musictiles_init(gui_config_t *cfg) {
 	musictiles_screen = lv_obj_create(NULL);
+	iconpacks_register_refresh(refresh); // R1 fork 1.5.4
 	lv_obj_add_style(musictiles_screen, &theme_style_screen, 0);
 
 	page = settingsrow_page(musictiles_screen, cfg, "musicsettings_rearrange_main_page");

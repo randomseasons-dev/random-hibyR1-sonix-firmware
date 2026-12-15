@@ -145,6 +145,9 @@ void device_state_set_album_chaining(bool on);
 // the queue is one of those records. The playback mode is left as it is. False
 // when the list has no record that would play.
 bool device_state_play_random_album(library_filter_t filter, const char *value);
+// R1 fork 1.5.4: a record of the list at random, all its tracks added to the
+// queue in order. Returns how many tracks were added.
+int device_state_queue_random_album(library_filter_t filter, const char *value);
 
 // And the same for folders: when a folder queue runs out, playback carries on
 // into the next folder on the card instead of stopping. The order is the walk

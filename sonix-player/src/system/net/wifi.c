@@ -1067,8 +1067,107 @@ static bool network_needs_key(const char *ssid) {
 	return strcmp(out, "NONE") == 0;
 }
 
+// R1 fork 1.5.4: set by Disconnect, cleared by the next join. While it is set
+// the radio coming on does not join anything by itself: somebody who left a
+// network on purpose is not pulled back onto it. Only in memory -- a restart
+// joins again, as a phone does.
+static bool user_disconnected;
+
+// R1 fork 1.5.4: every saved network allowed to join again. select_network
+// (the join below) switches every other network off in wpa_supplicant, and
+// save_config writes that down, so before this only the network joined last
+// could ever come back by itself.
+static void enable_all_saved(void) {
+	char out[64];
+	wpa2("enable_network", "all", out, sizeof(out));
+}
+
+static void poll_status(void);
+
+// R1 fork 1.5.4: joins a saved network by itself when the radio comes on (at
+// startup, from the switch, after the idle park). Nothing did this before:
+// the stock player joined the last network itself, and the radio otherwise
+// came up and waited for a tap. First wpa_supplicant's own choice -- every
+// saved network enabled, then reconnect -- and if that has not joined within
+// AUTOJOIN_WAIT_MS, the strongest saved network in range is selected, with
+// the others enabled again straight after. A tap waiting in the queue, or
+// the radio going off, ends it at once; it never touches the page's state.
+#define AUTOJOIN_WAIT_MS 10000
+#define AUTOJOIN_POLL_MS 1000
+
+static bool autojoin_should_stop(void) {
+	pthread_mutex_lock(&lock);
+	bool stop = !g_enabled || g_user_op_waiting;
+	pthread_mutex_unlock(&lock);
+	return stop;
+}
+
+static bool autojoin_wait(void) {
+	for (int waited = 0; waited < AUTOJOIN_WAIT_MS; waited += AUTOJOIN_POLL_MS) {
+		if (autojoin_should_stop()) {
+			return false;
+		}
+		poll_status();
+		pthread_mutex_lock(&lock);
+		bool joined = g_status.state == WIFI_STATE_CONNECTED;
+		pthread_mutex_unlock(&lock);
+		if (joined) {
+			return true;
+		}
+		sleep_ms(AUTOJOIN_POLL_MS);
+	}
+	return false;
+}
+
+static void auto_join(void) {
+	if (user_disconnected || autojoin_should_stop()) {
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	bool joined = g_status.state == WIFI_STATE_CONNECTED;
+	int best_id = -1;
+	int best_signal = -1000;
+	char best_ssid[WIFI_SSID_MAX] = "";
+	for (int i = 0; i < g_network_count; i++) {
+		if (g_networks[i].saved && g_networks[i].id >= 0 && g_networks[i].signal != 0 &&
+			g_networks[i].signal > best_signal) {
+			best_signal = g_networks[i].signal;
+			best_id = g_networks[i].id;
+			snprintf(best_ssid, sizeof(best_ssid), "%s", g_networks[i].ssid);
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	if (joined || best_id < 0) {
+		return; // already on a network, or no saved one in range
+	}
+
+	char out[64];
+	enable_all_saved();
+	wpa1("reconnect", out, sizeof(out));
+	printf("wifi: auto-join: saved networks enabled, reconnecting\n");
+	if (autojoin_wait()) {
+		printf("wifi: auto-join: joined\n");
+		return;
+	}
+	if (autojoin_should_stop()) {
+		return;
+	}
+
+	char id_text[16];
+	snprintf(id_text, sizeof(id_text), "%d", best_id);
+	wpa2("select_network", id_text, out, sizeof(out));
+	enable_all_saved(); // select_network switched the others off again
+	printf("wifi: auto-join: trying \"%s\"\n", best_ssid);
+	if (autojoin_wait()) {
+		printf("wifi: auto-join: joined \"%s\"\n", best_ssid);
+	} else {
+		printf("wifi: auto-join: no saved network joined\n");
+	}
+}
+
 static void do_connect(const char *ssid, const char *psk) {
 	bool sent = false;
+	user_disconnected = false;
 	bool has_psk = psk && psk[0];
 
 	set_fail(WIFI_FAIL_NONE);
@@ -1155,6 +1254,11 @@ static void do_connect(const char *ssid, const char *psk) {
 	bool associated = wait_for_association(ssid, &handshake);
 	if (associated) {
 		request_dhcp();
+		// R1 fork 1.5.4: the other saved networks may join by themselves
+		// again, and the file says so too.
+		enable_all_saved();
+		char saved_out[64];
+		wpa1("save_config", saved_out, sizeof(saved_out));
 	} else {
 		// The access point turned the handshake down. Two things say so, and
 		// either is enough: wpa_supplicant parks a network it cannot
@@ -1211,6 +1315,7 @@ static bool is_current_network(const char *ssid) {
 }
 
 static void do_disconnect(void) {
+	user_disconnected = true; // R1 fork 1.5.4: no auto-join until the next join
 	if (have_sysserver()) {
 		char command[64];
 		char reply[128];
@@ -1461,6 +1566,7 @@ static void *wifi_worker(void *arg) {
 				if (job.arg_int) {
 					poll_status();
 					do_scan();
+					auto_join(); // R1 fork 1.5.4
 				}
 				break;
 

@@ -78,6 +78,11 @@ void bluetooth_set_enabled_transient(bool on);
 // rebuilds it).
 void bluetooth_notify_resume(void);
 
+// R1 fork 1.5.4: one more go back to the last device when nothing is connected
+// (headphones switched on after the radio came up). Rate-limited; safe to call
+// often, from the UI thread.
+void bluetooth_try_reconnect(void);
+
 // True while the radio is coming up or going down -- ten seconds, the first
 // time, because the whole stack has to be reloaded.
 bool bluetooth_busy(void);

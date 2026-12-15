@@ -1579,6 +1579,7 @@ void power_screen_on(void) {
 	// stack take seconds, and they may as well be the seconds the panel spends
 	// waking up.
 	unpark_radios();
+	bluetooth_try_reconnect(); // R1 fork 1.5.4: headphones switched on since
 
 	// The level the screen comes back at is the one the user chose, however dim.
 	// No too-dim floor is applied here: that guess belongs at init, where the

@@ -314,7 +314,14 @@ static void refresh_now_playing_card(void) {
 	device_state_t state;
 	device_state_get(&state);
 
-	if (state.live) {
+	bt_track_t rx_track;
+	if (btreceiver_is_streaming() && bluetooth_receiver_track(&rx_track) && rx_track.title[0]) {
+		// R1 fork 1.5.4: Bluetooth DAC -- what the sending device says it is
+		// playing, as the Bluetooth DAC page shows it. A sender that names
+		// nothing falls through to the lines below.
+		scrolltext_set(np_title, rx_track.title);
+		scrolltext_set(np_artist, rx_track.artist[0] ? rx_track.artist : rx_track.album);
+	} else if (state.live) {
 		// A radio: the station on the first line, what it reports on air on the
 		// second. A live stream has no file, so without this branch the card
 		// shows the no-track text while a station is playing.

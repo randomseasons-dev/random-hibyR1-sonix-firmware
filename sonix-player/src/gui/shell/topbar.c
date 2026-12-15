@@ -118,6 +118,7 @@ static lv_obj_t *clock_label;
 static lv_obj_t *bt_icon;   // bluetooth, leftmost of the right-hand group
 static lv_obj_t *wifi_icon; // wifi, between bluetooth and the charge percentage
 static lv_obj_t *container_left;  // volume group (and the clock, when "left")
+static void fit_icons_later_cb(lv_event_t *e); // R1 fork 1.5.4
 static lv_obj_t *container_right; // battery group (and the clock, when "right")
 static lv_timer_t *battery_timer;
 static lv_timer_t *jack_timer;
@@ -829,6 +830,7 @@ void topbar_set_clock_position(int pos) {
 
 	if (pos == TOPBAR_CLOCK_HIDDEN) {
 		lv_obj_set_hidden(clock_label, true);
+		fit_icons_later_cb(NULL);
 		return;
 	}
 	lv_obj_set_hidden(clock_label, false);
@@ -844,6 +846,7 @@ void topbar_set_clock_position(int pos) {
 		lv_obj_set_parent(clock_label, top_bar);
 		lv_obj_align(clock_label, LV_ALIGN_CENTER, 0, 0);
 	}
+	fit_icons_later_cb(NULL); // R1 fork 1.5.4
 }
 
 // Re-runs the battery paint so its colours follow a theme switch. The reading
@@ -949,6 +952,57 @@ static void topbar_clear_child_presses(lv_obj_t *obj) {
 		lv_obj_t *child = lv_obj_get_child(obj, (int32_t)i);
 		lv_obj_set_clickable(child, false);
 		topbar_clear_child_presses(child);
+	}
+}
+
+// R1 fork 1.5.4: with many indicators on, the two groups ran under the centred
+// clock. Any icon that would reach the clock is made invisible (opacity, not
+// hidden: hiding would move the layout and call this again) and comes back
+// when there is room. Run once per change, after the layout has settled.
+#define CLOCK_GAP 6
+static bool fit_pending;
+
+static void fit_group(lv_obj_t *group, const lv_area_t *clock, bool left) {
+	uint32_t n = lv_obj_get_child_count(group);
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *child = lv_obj_get_child(group, (int32_t)i);
+		if (child == clock_label) {
+			continue;
+		}
+		bool shown = true;
+		if (clock) {
+			lv_area_t a;
+			lv_obj_get_coords(child, &a);
+			shown = left ? a.x2 + CLOCK_GAP <= clock->x1 : a.x1 - CLOCK_GAP >= clock->x2;
+		}
+		lv_opa_t want = shown ? LV_OPA_COVER : LV_OPA_TRANSP;
+		if (lv_obj_get_style_opa(child, LV_PART_MAIN) != want) {
+			lv_obj_set_style_opa(child, want, 0);
+		}
+	}
+}
+
+static void fit_icons_cb(void *unused) {
+	(void)unused;
+	fit_pending = false;
+	if (!top_bar || !clock_label) {
+		return;
+	}
+	lv_obj_update_layout(top_bar);
+	bool centred = lv_obj_get_parent(clock_label) == top_bar && !lv_obj_is_hidden(clock_label);
+	lv_area_t clock;
+	if (centred) {
+		lv_obj_get_coords(clock_label, &clock);
+	}
+	fit_group(container_left, centred ? &clock : NULL, true);
+	fit_group(container_right, centred ? &clock : NULL, false);
+}
+
+static void fit_icons_later_cb(lv_event_t *e) {
+	(void)e;
+	if (!fit_pending) {
+		fit_pending = true;
+		lv_async_call(fit_icons_cb, NULL);
 	}
 }
 
@@ -1211,6 +1265,14 @@ void topbar_init(gui_config_t *cfg) {
 	// function. The bar keeps its own CLICKABLE, which is what the drag hangs
 	// off; only what is inside it gives presses up.
 	topbar_clear_child_presses(top_bar);
+
+	// R1 fork 1.5.4: keep the icons clear of the clock (see fit_icons_cb).
+	lv_obj_add_event_cb(container_left, fit_icons_later_cb, LV_EVENT_CHILD_CHANGED, NULL);
+	lv_obj_add_event_cb(container_right, fit_icons_later_cb, LV_EVENT_CHILD_CHANGED, NULL);
+	lv_obj_add_event_cb(container_left, fit_icons_later_cb, LV_EVENT_CHILD_CREATED, NULL);
+	lv_obj_add_event_cb(container_right, fit_icons_later_cb, LV_EVENT_CHILD_CREATED, NULL);
+	lv_obj_add_event_cb(clock_label, fit_icons_later_cb, LV_EVENT_SIZE_CHANGED, NULL);
+	fit_icons_later_cb(NULL);
 
 	// The battery shell is recoloured by hand rather than by a style, so it needs
 	// a repaint when the palette changes.

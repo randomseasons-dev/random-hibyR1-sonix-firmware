@@ -15,6 +15,7 @@
 #include "src/gui/nowplaying/lyricsearch.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/edgehint.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
@@ -82,6 +83,7 @@ static void update_repeat_button(void);
 // the shape of the track -- and a blue play button in the middle of it was the
 // one thing that still belonged to some other page.
 static lv_color_t chrome_accent(void);
+static void paint_play_button(void);
 static lv_obj_t *progress_slider;
 static lv_obj_t *elapsed_label; // start of the track, under the left end of the bar
 static lv_obj_t *remaining_label; // end of the track, under the right end
@@ -718,8 +720,7 @@ static void apply_playback_status(audio_status_t status) {
 	// it opens a fresh connection to the same one.
 	lv_image_set_src(play_btn_icon,
 					 live_mode ? (playing ? &icon_stop : &icon_play) : (playing ? &icon_pause : &icon_play));
-	lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
-	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+	paint_play_button();
 
 	// Keep polling either way, just less often when nothing is playing. The
 	// timer must never be paused here: a track change is briefly reported as
@@ -963,9 +964,37 @@ static void cover_show(bool have_cover) {
 static lv_color_t over_ink(void) { return theme()->dark ? lv_color_white() : theme()->text_primary; }
 static lv_color_t over_dim(void) { return theme()->dark ? lv_color_make(200, 200, 200) : theme()->text_secondary; }
 
+// The play disc and the mark on it, always together: painted apart, one of them
+// was left in the other's colour and the mark vanished (1.5.5-beta1).
+//
+// White over artwork and in the dark theme, where white reads as the brightest
+// thing on screen, the mark in the accent. In a light theme with no cover a
+// white disc is lost on a near-white panel, so it goes grey; over a cover, which
+// is washed light there, the disc is the accent and the mark is cut out of it.
+static void paint_play_button(void) {
+	if (!play_btn || !play_btn_icon) {
+		return;
+	}
+	lv_color_t accent = chrome_accent();
+	lv_color_t disc = lv_color_white();
+	lv_color_t mark = accent;
+	if (!theme()->dark) {
+		disc = theme()->surface_pressed;
+		if (chrome_over_cover) {
+			disc = accent;
+			// The accent can be the sleeve's own colour, which can be pale.
+			int luma = (accent.red * 299 + accent.green * 587 + accent.blue * 114) / 1000;
+			mark = luma > 180 ? lv_color_hex(0x1A1A1A) : lv_color_white();
+		}
+	}
+	lv_obj_set_style_bg_color(play_btn, disc, 0);
+	lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
+	lv_obj_set_style_image_recolor(play_btn_icon, mark, 0);
+	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
+}
+
 static void set_over_cover(bool on) {
 	chrome_over_cover = on;
-	bool light_over = on && !theme()->dark;
 
 	lv_obj_t *const text_objs[] = {song_title_label, elapsed_label, remaining_label};
 	lv_obj_t *const dim_objs[] = {song_artist_label, format_label, queue_position_label};
@@ -1004,22 +1033,7 @@ static void set_over_cover(bool on) {
 		}
 	}
 
-	// The disc: white over artwork and in the dark theme, where white reads
-	// as the brightest thing on screen. The one case it has to go dark is the
-	// light theme with no cover -- a white disc on a near-white panel is
-	// invisible.
-	// R1 fork 1.5.5-beta1: over a light-washed sleeve the disc is the accent
-	// with a white mark, as in the light players this follows.
-	if (play_btn) {
-		bool white_disc = (on || theme()->dark) && !light_over;
-		lv_color_t disc = light_over ? chrome_accent() : (white_disc ? lv_color_white() : theme()->surface_pressed);
-		lv_obj_set_style_bg_color(play_btn, disc, 0);
-		lv_obj_set_style_bg_opa(play_btn, LV_OPA_COVER, 0);
-	}
-	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, light_over ? lv_color_white() : chrome_accent(), 0);
-		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
-	}
+	paint_play_button();
 
 	// The bar's unfilled part: white at 30% reads on a dark page, the
 	// theme's ink on a light one (R1 fork 1.5.5-beta1).
@@ -1140,10 +1154,7 @@ static void lyrics_repaint_lit(void);
 // The two glyphs that wear the accent, repainted whenever the accent of the
 // moment can have moved: the play/pause disc and the repeat/shuffle mode.
 static void paint_transport_tint(void) {
-	if (play_btn_icon) {
-		lv_obj_set_style_image_recolor(play_btn_icon, chrome_accent(), 0);
-		lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
-	}
+	paint_play_button();
 	if (repeat_btn_icon) {
 		update_repeat_button();
 	}
@@ -1511,6 +1522,7 @@ typedef struct {
 static void lyrics_settle(void);
 
 static void lyrics_auto_maybe(const char *path);
+static void lyrics_hint_try(void);
 
 static void lyrics_arrived(void *user) {
 	lyrics_job_t *job = user;
@@ -1520,6 +1532,7 @@ static void lyrics_arrived(void *user) {
 		lyrics_loaded = true;
 		lyrics_fill();
 		lyrics_settle();
+		lyrics_hint_try(); // the player may have opened before they were read
 		// R1 fork: a track with no words: look for them, if that is switched on.
 		if (lyrics_cur.count == 0) {
 			lyrics_auto_maybe(job->path);
@@ -4961,6 +4974,36 @@ static void sheet_anim_x_cb(void *obj, int32_t value) {
 	back_btn_translate(value >= sheet_width ? 0 : value);
 }
 
+// R1 fork 1.5.5-beta2: an arrow at the right edge as the player opens, for the
+// lyrics that a swipe brings in from there. Once per opening, when the sheet
+// has come to rest, and only where that swipe works: the words are read on a
+// thread, so whichever of the two is last sets it off -- but not long after.
+#define LYRICS_HINT_LATE_MS 4000
+static lv_obj_t *lyrics_hint;
+static bool lyrics_hint_due;
+static uint32_t lyrics_hint_since;
+
+static void lyrics_hint_try(void) {
+	if (!lyrics_hint_due || !sheet_open) {
+		return;
+	}
+	if (lyrics_now || lv_tick_elaps(lyrics_hint_since) > LYRICS_HINT_LATE_MS) {
+		lyrics_hint_due = false;
+		return;
+	}
+	if (!lyrics_loaded || !lyrics_available() || lv_obj_get_style_x(player_screen, LV_PART_MAIN) != 0) {
+		return;
+	}
+	lyrics_hint_due = false;
+	lv_obj_align(lyrics_hint, LV_ALIGN_TOP_RIGHT, -EDGEHINT_TRAVEL / 2, cover_box_h / 2);
+	edgehint_play(lyrics_hint);
+}
+
+static void sheet_settled_cb(lv_anim_t *a) {
+	(void)a;
+	lyrics_hint_try();
+}
+
 // Moves the sheet to `x` (0 = fully open, sheet_width = fully out of the way).
 static void sheet_move_to(int x, bool animate) {
 	if (x < 0) {
@@ -4979,6 +5022,7 @@ static void sheet_move_to(int x, bool animate) {
 	if (!animate) {
 		lv_obj_set_x(player_screen, x);
 		back_btn_translate(x >= sheet_width ? 0 : x);
+		lyrics_hint_try();
 		return;
 	}
 
@@ -4989,6 +5033,7 @@ static void sheet_move_to(int x, bool animate) {
 	lv_anim_set_values(&a, lv_obj_get_x(player_screen), x);
 	lv_anim_set_duration(&a, SHEET_ANIM_MS);
 	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_set_completed_cb(&a, sheet_settled_cb);
 	lv_anim_start(&a);
 }
 
@@ -5068,6 +5113,8 @@ void player_sheet_open(bool animate) {
 		// Remember the opener: leaving the player must always land back here,
 		// whatever the pages under the sheet did in the meantime.
 		sheet_under = lv_screen_active();
+		lyrics_hint_due = true;
+		lyrics_hint_since = lv_tick_get();
 	}
 	sheet_open = true;
 	smooth_timer_sync();
@@ -5107,6 +5154,8 @@ static void sheet_hidden_anim_ready_cb(lv_anim_t *a) {
 void player_sheet_close(bool animate) {
 	bool was_open = sheet_open;
 	sheet_open = false;
+	lyrics_hint_due = false;
+	edgehint_stop(lyrics_hint);
 	smooth_timer_sync();
 	back_btn_player_mode(false);
 	lyrics_screen_hold_update();
@@ -5908,6 +5957,8 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_RELEASED, NULL);
 	lv_obj_add_event_cb(panel_edge, panel_edge_drag_cb, LV_EVENT_PRESS_LOST, NULL);
 	lv_obj_move_foreground(panel_edge);
+
+	lyrics_hint = edgehint_create_over_cover(player_screen, EDGEHINT_RIGHT);
 
 	// R1 fork 1.5.5-beta1: the backdrop follows the theme -- washed towards
 	// white in a light one, darkened in a dark one.

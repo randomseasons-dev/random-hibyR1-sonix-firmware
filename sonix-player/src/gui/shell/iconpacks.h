@@ -6,15 +6,16 @@
 
 #include "lvgl/lvgl.h"
 
-// R1 fork 1.5.4: the tile icon packs. Line is the original artwork; Minimal is
+// R1 fork 1.5.4: the tile icon packs. Minimal is
 // two masks coloured with the theme's text and accent colours; Tiles is a
 // pre-rendered rounded tile. Every tile picture goes through iconpacks_apply(),
 // so changing the pack repaints every tile page at once.
-enum { ICONPACK_LINE = 0, ICONPACK_MINIMAL, ICONPACK_TILES, ICONPACK_COUNT };
+// 0 was Line, the stock set, removed in 1.5.5-beta2: read as Minimal.
+enum { ICONPACK_MINIMAL = 1, ICONPACK_TILES, ICONPACK_COUNT };
 
-// Generated (iconpacks.c): the pack's pictures for a Line icon. False, with the
-// Line icon itself in *main_out, when the pack has no drawing of it (brand
-// logos) or the pack is Line.
+// Generated (iconpacks.c): the pack's pictures for a tile's icon_menu_* name,
+// which is itself only a key, one clear pixel. False, with the picture itself
+// in *main_out, for one the packs have no drawing of (brand logos).
 bool iconpacks_lookup(const lv_image_dsc_t *line, int pack, const lv_image_dsc_t **main_out,
 					  const lv_image_dsc_t **accent_out);
 

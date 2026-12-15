@@ -1,4 +1,3 @@
-#include "src/gui/shell/homebox.h"
 #include "appearance.h"
 
 #include <stdint.h>
@@ -8,7 +7,6 @@
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/bootlogopage.h"
-#include "src/gui/settings/hometiles.h"
 #include "src/gui/settings/settings.h"
 #include "src/gui/shell/corners.h"
 #include "src/gui/shell/settingsrow.h"
@@ -281,14 +279,6 @@ static lv_obj_t *make_choice(lv_obj_t *parent, const char *text, bool dark) {
 	return btn;
 }
 
-// R1 fork 1.5.5-beta1: the play box on the home page.
-static lv_obj_t *home_box_toggle;
-
-static void home_box_cb(lv_event_t *e) {
-	(void)e;
-	homebox_set_enabled(lv_obj_has_state(home_box_toggle, LV_STATE_CHECKED));
-}
-
 void appearance_init(gui_config_t *cfg) {
 	lv_obj_t *container = settingsrow_page(appearance_screen, cfg, "appearance");
 
@@ -296,10 +286,43 @@ void appearance_init(gui_config_t *cfg) {
 	// own rows first.
 	settings_build_screen_rows(container, appearance_screen);
 
-	settingsrow_toggle(container, "homebox_option", &home_box_toggle, home_box_cb);
-	if (homebox_enabled()) {
-		lv_obj_add_state(home_box_toggle, LV_STATE_CHECKED);
-	}
+	// A second card: where the clock sits in the status bar.
+	lv_obj_t *clock_card = lv_obj_create(container);
+	lv_obj_set_width(clock_card, lv_pct(100));
+	lv_obj_set_height(clock_card, LV_SIZE_CONTENT);
+	lv_obj_add_style(clock_card, &theme_style_card, 0);
+	lv_obj_set_style_radius(clock_card, 12, 0);
+	lv_obj_set_style_border_width(clock_card, 0, 0);
+	lv_obj_set_style_shadow_width(clock_card, 0, 0);
+	lv_obj_set_style_pad_all(clock_card, 20, 0);
+	lv_obj_set_style_pad_gap(clock_card, 18, 0);
+	lv_obj_set_scrollable(clock_card, false);
+	lv_obj_set_event_bubble(clock_card, true);
+	lv_obj_set_flex_flow(clock_card, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(clock_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+
+	lv_obj_t *clock_name = lv_label_create(clock_card);
+	lv_label_set_text(clock_name, tr("appearance_clock_position"));
+	lv_obj_add_style(clock_name, &theme_style_text, 0);
+	lv_obj_set_style_text_font(clock_name, &font_ui_24, 0);
+
+	lv_obj_t *clock_row = lv_obj_create(clock_card);
+	lv_obj_set_size(clock_row, lv_pct(100), LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_opa(clock_row, 0, 0);
+	lv_obj_set_style_border_width(clock_row, 0, 0);
+	lv_obj_set_style_pad_all(clock_row, 0, 0);
+	lv_obj_set_style_pad_gap(clock_row, 10, 0);
+	lv_obj_set_scrollable(clock_row, false);
+	// Wrapped, not a single line: four pills of translated words do not fit
+	// across 480 pixels in every language, and one that does not fit is drawn
+	// off the card rather than shrunk.
+	lv_obj_set_flex_flow(clock_row, LV_FLEX_FLOW_ROW_WRAP);
+	lv_obj_set_flex_align(clock_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
+
+	btn_clock[TOPBAR_CLOCK_LEFT] = make_clock_choice(clock_row, "left", TOPBAR_CLOCK_LEFT);
+	btn_clock[TOPBAR_CLOCK_CENTER] = make_clock_choice(clock_row, "centre", TOPBAR_CLOCK_CENTER);
+	btn_clock[TOPBAR_CLOCK_RIGHT] = make_clock_choice(clock_row, "right", TOPBAR_CLOCK_RIGHT);
+	btn_clock[TOPBAR_CLOCK_HIDDEN] = make_clock_choice(clock_row, "hide", TOPBAR_CLOCK_HIDDEN);
 
 	// One tall card: the option's name on top, the two choices under it.
 	lv_obj_t *card = lv_obj_create(container);
@@ -341,44 +364,6 @@ void appearance_init(gui_config_t *cfg) {
 	lv_obj_set_style_pad_hor(btn_sepia, 26, 0);
 
 	// R1 fork 1.5.5-beta1: the colour-theme row is gone; Sepia is a pill above.
-
-	// A second card: where the clock sits in the status bar.
-	lv_obj_t *clock_card = lv_obj_create(container);
-	lv_obj_set_width(clock_card, lv_pct(100));
-	lv_obj_set_height(clock_card, LV_SIZE_CONTENT);
-	lv_obj_add_style(clock_card, &theme_style_card, 0);
-	lv_obj_set_style_radius(clock_card, 12, 0);
-	lv_obj_set_style_border_width(clock_card, 0, 0);
-	lv_obj_set_style_shadow_width(clock_card, 0, 0);
-	lv_obj_set_style_pad_all(clock_card, 20, 0);
-	lv_obj_set_style_pad_gap(clock_card, 18, 0);
-	lv_obj_set_scrollable(clock_card, false);
-	lv_obj_set_event_bubble(clock_card, true);
-	lv_obj_set_flex_flow(clock_card, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(clock_card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-
-	lv_obj_t *clock_name = lv_label_create(clock_card);
-	lv_label_set_text(clock_name, tr("appearance_clock_position"));
-	lv_obj_add_style(clock_name, &theme_style_text, 0);
-	lv_obj_set_style_text_font(clock_name, &font_ui_24, 0);
-
-	lv_obj_t *clock_row = lv_obj_create(clock_card);
-	lv_obj_set_size(clock_row, lv_pct(100), LV_SIZE_CONTENT);
-	lv_obj_set_style_bg_opa(clock_row, 0, 0);
-	lv_obj_set_style_border_width(clock_row, 0, 0);
-	lv_obj_set_style_pad_all(clock_row, 0, 0);
-	lv_obj_set_style_pad_gap(clock_row, 10, 0);
-	lv_obj_set_scrollable(clock_row, false);
-	// Wrapped, not a single line: four pills of translated words do not fit
-	// across 480 pixels in every language, and one that does not fit is drawn
-	// off the card rather than shrunk.
-	lv_obj_set_flex_flow(clock_row, LV_FLEX_FLOW_ROW_WRAP);
-	lv_obj_set_flex_align(clock_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
-
-	btn_clock[TOPBAR_CLOCK_LEFT] = make_clock_choice(clock_row, "left", TOPBAR_CLOCK_LEFT);
-	btn_clock[TOPBAR_CLOCK_CENTER] = make_clock_choice(clock_row, "centre", TOPBAR_CLOCK_CENTER);
-	btn_clock[TOPBAR_CLOCK_RIGHT] = make_clock_choice(clock_row, "right", TOPBAR_CLOCK_RIGHT);
-	btn_clock[TOPBAR_CLOCK_HIDDEN] = make_clock_choice(clock_row, "hide", TOPBAR_CLOCK_HIDDEN);
 
 	// A third card: the accent colour, as a row of coloured circles.
 	lv_obj_t *accent_card = lv_obj_create(container);
@@ -423,14 +408,6 @@ void appearance_init(gui_config_t *cfg) {
 
 	// R1 fork 1.5.5-beta1: the dynamic tint is retired.
 
-	// The picture shown while the player boots, which follows the theme and
-	// the accent unless one of the user's own is chosen.
-	settingsrow_add(container, "bootlogo", NULL, switch_screen_cb, bootlogopage_screen);
-
-	// R1 fork 1.4.2: which tiles the home page carries, and in what order.
-	hometiles_init(cfg);
-	settingsrow_add(container, "hometiles_title", NULL, switch_screen_cb, hometiles_screen);
-
 	// How big the small text on every page is: the secondary lines, notes,
 	// clocks and counters. See fonts.c for which sizes grow and by how much.
 	lv_obj_t *text_size_pills;
@@ -465,6 +442,10 @@ void appearance_init(gui_config_t *cfg) {
 	if (corners_enabled()) {
 		lv_obj_add_state(rounded_corners_toggle, LV_STATE_CHECKED);
 	}
+
+	// The picture shown while the player boots, which follows the theme and
+	// the accent unless one of the user's own is chosen.
+	settingsrow_add(container, "bootlogo", NULL, switch_screen_cb, bootlogopage_screen);
 
 	refresh_buttons();
 	refresh_clock_buttons();

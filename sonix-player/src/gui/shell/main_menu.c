@@ -12,6 +12,7 @@
 #include "src/gui/gearboy/gearboypage.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/library/filespage.h"
+#include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/homebox.h"
 #include "src/gui/shell/iconpacks.h"
@@ -171,6 +172,7 @@ static void order_save(void) {
 #define BOXED_COLUMNS 3
 #define BOXED_ROWS 2
 #define BOXED_ICON 96
+#define BOXED_NAME_GAP 10
 #define BOXED_GAP 14 // gridpage.c's GRID_GAP
 
 static void fit_boxed_icons(void) {
@@ -211,9 +213,26 @@ static void layout_home(void) {
 	int usable_h = grid_h - 2 * grid_cfg->padding;
 	int tile_w = (usable_w - (BOXED_COLUMNS - 1) * BOXED_GAP) / BOXED_COLUMNS;
 	int tile_h = (usable_h - (BOXED_ROWS - 1) * BOXED_GAP) / BOXED_ROWS;
+	// Every picture at the same height whatever its name needs: the block is
+	// hung from the top of the tile, with room for a name of two lines, rather
+	// than centred, which lifted the pictures over the longer names.
+	int name_h = 2 * lv_font_get_line_height(&font_ui_22);
+	int spare = tile_h - BOXED_ICON - BOXED_NAME_GAP - name_h;
 	uint32_t n = lv_obj_get_child_count(tile_grid);
 	for (uint32_t i = 0; i < n; i++) {
-		lv_obj_set_size(lv_obj_get_child(tile_grid, (int32_t)i), tile_w, tile_h);
+		lv_obj_t *tile = lv_obj_get_child(tile_grid, (int32_t)i);
+		lv_obj_set_size(tile, tile_w, tile_h);
+		lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_set_style_pad_top(tile, spare > 0 ? spare / 2 : 0, 0);
+		lv_obj_set_style_pad_bottom(tile, 0, 0);
+		lv_obj_set_style_pad_gap(tile, BOXED_NAME_GAP, 0);
+		lv_obj_t *name = lv_obj_get_child(tile, 1);
+		if (name) {
+			lv_obj_set_style_text_font(name, &font_ui_22, 0);
+			lv_obj_set_style_text_line_space(name, 0, 0);
+			lv_obj_set_height(name, name_h);
+			lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+		}
 	}
 	fit_boxed_icons();
 }

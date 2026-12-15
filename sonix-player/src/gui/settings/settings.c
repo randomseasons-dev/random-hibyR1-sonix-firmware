@@ -9,10 +9,12 @@
 #include "src/gui/settings/ccsettings.h"
 #include "src/gui/shell/confirm.h"
 #include "src/gui/settings/devoptions.h"
+#include "src/gui/settings/hometiles.h"
 #include "src/gui/settings/language.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/settings/kblayoutpage.h"
 #include "src/gui/shell/keyboard.h"
+#include "src/gui/shell/homebox.h"
 #include "src/gui/shell/iconpacks.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/powersettings.h"
@@ -518,12 +520,12 @@ static void build_screenshot_card(lv_obj_t *container) {
 	}
 }
 
-// R1 fork 1.5.4: the tile icon pack -- Line, Minimal or Tiles -- for every tile
+// R1 fork 1.5.4: the tile icon pack -- Minimal or Tiles -- for every tile
 // page at once.
 static lv_obj_t *icon_pack_pill[ICONPACK_COUNT];
 
 static void refresh_icon_pack_pills(void) {
-	for (int i = 0; i < ICONPACK_COUNT; i++) {
+	for (int i = ICONPACK_MINIMAL; i < ICONPACK_COUNT; i++) {
 		settingsrow_pill_active(icon_pack_pill[i], i == iconpacks_current());
 	}
 }
@@ -534,6 +536,14 @@ static void icon_pack_cb(lv_event_t *e) {
 	}
 	iconpacks_set((int)(intptr_t)lv_event_get_user_data(e));
 	refresh_icon_pack_pills();
+}
+
+// R1 fork 1.5.5-beta1: the play box on the home page.
+static lv_obj_t *home_box_toggle;
+
+static void home_box_cb(lv_event_t *e) {
+	(void)e;
+	homebox_set_enabled(lv_obj_has_state(home_box_toggle, LV_STATE_CHECKED));
 }
 
 void settings_init(gui_config_t *cfg) {
@@ -551,9 +561,15 @@ void settings_init(gui_config_t *cfg) {
 	// In groups, like Music: how it looks, how it is driven, the device.
 	settingsrow_heading(container, "settings_section_personal");
 	settingsrow_add(container, "appearance", NULL, switch_screen_cb, appearance_screen);
+	// Which tiles the home page carries, and in what order; then its play box.
+	hometiles_init(cfg);
+	settingsrow_add(container, "hometiles_title", NULL, switch_screen_cb, hometiles_screen);
+	settingsrow_toggle(container, "homebox_option", &home_box_toggle, home_box_cb);
+	if (homebox_enabled()) {
+		lv_obj_add_state(home_box_toggle, LV_STATE_CHECKED);
+	}
 	lv_obj_t *icon_pills;
 	settingsrow_pills(container, "settings_icon_style", &icon_pills);
-	icon_pack_pill[ICONPACK_LINE] = settingsrow_pill(icon_pills, "settings_icon_line", ICONPACK_LINE, icon_pack_cb);
 	icon_pack_pill[ICONPACK_MINIMAL] =
 		settingsrow_pill(icon_pills, "settings_icon_minimal", ICONPACK_MINIMAL, icon_pack_cb);
 	icon_pack_pill[ICONPACK_TILES] = settingsrow_pill(icon_pills, "settings_icon_tiles", ICONPACK_TILES, icon_pack_cb);

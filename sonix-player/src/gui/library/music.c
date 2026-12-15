@@ -8,6 +8,7 @@
 #include "src/gui/library/browser.h"
 #include "src/gui/library/libraryscan.h"
 #include "src/gui/nowplaying/coverflow.h"
+#include "src/gui/shell/edgehint.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/icons.h"
@@ -281,45 +282,10 @@ static void scan_cb(lv_event_t *e) {
 	libraryscan_choose_folders();
 }
 
-// "More below": a chevron that drops off the bottom edge as the page opens
-// with tiles under the fold. One short animation of a small picture, moved and
-// faded together, and hidden again once it is over.
-#define MORE_HINT_TRAVEL 40	   // from just above the edge to past it
-#define MORE_HINT_DELAY_MS 150 // long enough for the page to be seen first
-#define MORE_HINT_MS 450
-
-static lv_obj_t *more_hint;
-
-static void more_hint_exec(void *obj, int32_t y) {
-	lv_obj_set_style_translate_y(obj, y, 0);
-	lv_obj_set_style_image_opa(obj, (lv_opa_t)(LV_OPA_COVER - y * LV_OPA_COVER / MORE_HINT_TRAVEL), 0);
-}
-
-static void more_hint_done(lv_anim_t *a) {
-	(void)a;
-	lv_obj_set_hidden(more_hint, true);
-}
-
-static void more_hint_play(void) {
-	if (!more_hint) {
-		return;
-	}
-	lv_anim_delete(more_hint, more_hint_exec);
-	more_hint_exec(more_hint, 0);
-	lv_obj_set_hidden(more_hint, false);
-	lv_obj_move_foreground(more_hint);
-
-	lv_anim_t a;
-	lv_anim_init(&a);
-	lv_anim_set_var(&a, more_hint);
-	lv_anim_set_exec_cb(&a, more_hint_exec);
-	lv_anim_set_values(&a, 0, MORE_HINT_TRAVEL);
-	lv_anim_set_delay(&a, MORE_HINT_DELAY_MS);
-	lv_anim_set_duration(&a, MORE_HINT_MS);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_in);
-	lv_anim_set_completed_cb(&a, more_hint_done);
-	lv_anim_start(&a);
-}
+// Arrows for the tiles past either end of the screen, played once as the page
+// opens: the page remembers where it was left, so there can be some above too.
+static lv_obj_t *more_below;
+static lv_obj_t *more_above;
 
 // The tiles, or what stands in for them: a note that the card is missing --
 // the index lives on it -- or the scan panel while nothing is indexed.
@@ -336,7 +302,10 @@ static void show_tiles_or_panel(void) {
 		gridpage_hint_scroll(tile_grid);
 		lv_obj_update_layout(tile_grid);
 		if (lv_obj_get_scroll_bottom(tile_grid) > 0) {
-			more_hint_play();
+			edgehint_play(more_below);
+		}
+		if (lv_obj_get_scroll_top(tile_grid) > 0) {
+			edgehint_play(more_above);
 		}
 	}
 }
@@ -393,12 +362,9 @@ void music_init(gui_config_t *cfg) {
 	// leaves the screen, and a child past the edge makes the screen itself
 	// scrollable -- its scrollbar came up over the page's for the length of the
 	// animation.
-	more_hint = lv_image_create(music_screen);
-	lv_image_set_src(more_hint, &icon_chevron_down);
-	lv_obj_add_style(more_hint, &theme_style_icon, 0);
-	lv_obj_align(more_hint, LV_ALIGN_BOTTOM_MID, 0, -MORE_HINT_TRAVEL / 2);
-	lv_obj_set_clickable(more_hint, false);
-	lv_obj_set_floating(more_hint, true);
-	lv_obj_set_hidden(more_hint, true);
+	more_below = edgehint_create(music_screen, EDGEHINT_DOWN);
+	lv_obj_align(more_below, LV_ALIGN_BOTTOM_MID, 0, -EDGEHINT_TRAVEL / 2);
+	more_above = edgehint_create(music_screen, EDGEHINT_UP);
+	lv_obj_align(more_above, LV_ALIGN_TOP_MID, 0, settingsrow_content_top(cfg) + EDGEHINT_TRAVEL / 2);
 	lv_obj_add_event_cb(music_screen, screen_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
 }

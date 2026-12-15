@@ -9,7 +9,7 @@
 // current song's cover, title and artist with previous, play/pause and next.
 // An option on the Display page, off by default.
 
-#define HOMEBOX_HEIGHT 210
+#define HOMEBOX_HEIGHT 240
 
 bool homebox_enabled(void);
 // Drops the cached choice, after the config changed (main_menu.c).

@@ -9,6 +9,7 @@
 
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/confirm.h"
+#include "src/gui/shell/iconpacks.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -217,7 +218,7 @@ static void alarm_show_card(void) {
 	lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
 	lv_obj_t *icon = lv_image_create(card);
-	lv_image_set_src(icon, &icon_menu_countdown);
+	iconpacks_apply(icon, &icon_menu_countdown, LV_SCALE_NONE);
 
 	lv_obj_t *title = lv_label_create(card);
 	lv_obj_add_style(title, &theme_style_text, 0);

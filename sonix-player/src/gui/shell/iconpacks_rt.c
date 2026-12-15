@@ -16,9 +16,9 @@ static bool theme_hooked;
 
 int iconpacks_current(void) {
 	if (current < 0) {
-		current = (int)config_get_int("ui", "icon_pack", ICONPACK_LINE);
-		if (current < 0 || current >= ICONPACK_COUNT) {
-			current = ICONPACK_LINE;
+		current = (int)config_get_int("ui", "icon_pack", ICONPACK_MINIMAL);
+		if (current < ICONPACK_MINIMAL || current >= ICONPACK_COUNT) {
+			current = ICONPACK_MINIMAL; // the removed Line set among them
 		}
 	}
 	return current;
@@ -36,9 +36,9 @@ void iconpacks_apply(lv_obj_t *icon, const lv_image_dsc_t *line, uint32_t scale)
 	bool drawn = iconpacks_lookup(line, pack, &main_dsc, &accent_dsc);
 
 	lv_image_set_src(icon, main_dsc);
-	// The box stays the Line icon's, so a page's layout is the same in every pack.
+	// The picture drawn gives the box, the key being a single pixel.
 	if (scale == LV_SCALE_NONE) {
-		lv_obj_set_size(icon, (int32_t)line->header.w, (int32_t)line->header.h);
+		lv_obj_set_size(icon, (int32_t)main_dsc->header.w, (int32_t)main_dsc->header.h);
 		lv_image_set_inner_align(icon, LV_IMAGE_ALIGN_CENTER);
 	}
 	lv_image_set_scale(icon, scale);
@@ -128,7 +128,7 @@ void iconpacks_register_refresh(iconpacks_refresh_cb_t cb) {
 }
 
 void iconpacks_set(int pack) {
-	if (pack < 0 || pack >= ICONPACK_COUNT || pack == iconpacks_current()) {
+	if (pack < ICONPACK_MINIMAL || pack >= ICONPACK_COUNT || pack == iconpacks_current()) {
 		return;
 	}
 	current = pack;

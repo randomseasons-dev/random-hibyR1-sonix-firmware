@@ -20,7 +20,9 @@
 
 #define BOX_MARGIN 16
 #define BOX_PAD 14
-#define COVER_SIZE 150
+#define COVER_SIZE 160
+#define TEXT_TOP 6
+#define TEXT_GAP 4
 #define POLL_MS 1000
 #define BTN_SIZE 64
 
@@ -66,6 +68,22 @@ static void paint(void) {
 	lv_obj_set_style_image_recolor(placeholder, theme()->text_secondary, 0);
 }
 
+// The title takes one line or two, then dots; the artist goes right under it.
+// The heights are set outright because a label only ends in dots when it has
+// one -- left to itself it grew over the artist (1.5.5-beta1). No running text:
+// that would redraw the box all the time.
+static void set_names(const char *title, const char *artist) {
+	int32_t line = lv_font_get_line_height(&font_ui_24_bold);
+	lv_point_t size;
+	lv_text_get_size(&size, title, &font_ui_24_bold, 0, 0, lv_obj_get_style_width(title_label, 0), LV_TEXT_FLAG_NONE);
+	int32_t h = size.y > line ? 2 * line : line;
+	lv_obj_set_height(title_label, h);
+	lv_obj_set_height(artist_label, lv_font_get_line_height(&font_ui_22));
+	lv_obj_set_y(artist_label, TEXT_TOP + h + TEXT_GAP);
+	lv_label_set_text(title_label, title);
+	lv_label_set_text(artist_label, artist ? artist : "");
+}
+
 // Only while the home page is on screen and the box is on: the work is a
 // state read and two string compares, plus a scaled cover copy on a new song.
 static void refresh(bool force) {
@@ -91,8 +109,7 @@ static void refresh(bool force) {
 
 	if (force || strcmp(title, shown_title) != 0) {
 		snprintf(shown_title, sizeof(shown_title), "%s", title);
-		lv_label_set_text(title_label, title);
-		lv_label_set_text(artist_label, artist ? artist : "");
+		set_names(title, artist);
 	}
 
 	int status = (int)state.status;
@@ -206,8 +223,7 @@ void homebox_init(lv_obj_t *screen, int top) {
 	lv_obj_set_clickable(cover_obj, false);
 
 	placeholder = lv_image_create(cover_obj);
-	lv_image_set_src(placeholder, &icon_menu_music);
-	lv_image_set_scale(placeholder, LV_SCALE_NONE * 3 / 4);
+	lv_image_set_src(placeholder, &icon_music_note);
 	lv_obj_set_style_image_recolor_opa(placeholder, LV_OPA_COVER, 0);
 	lv_obj_center(placeholder);
 	lv_obj_set_clickable(placeholder, false);
@@ -219,20 +235,21 @@ void homebox_init(lv_obj_t *screen, int top) {
 	lv_obj_set_width(title_label, text_w);
 	lv_label_set_long_mode(title_label, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_font(title_label, &font_ui_24_bold, 0);
-	lv_obj_set_pos(title_label, text_x, 6);
+	lv_obj_set_style_text_line_space(title_label, 0, 0);
+	lv_obj_set_pos(title_label, text_x, TEXT_TOP);
 	lv_obj_set_clickable(title_label, false);
 
 	artist_label = lv_label_create(box);
 	lv_obj_set_width(artist_label, text_w);
 	lv_label_set_long_mode(artist_label, LV_LABEL_LONG_DOT);
 	lv_obj_set_style_text_font(artist_label, &font_ui_22, 0);
-	lv_obj_set_pos(artist_label, text_x, 44);
+	lv_obj_set_pos(artist_label, text_x, 44); // set_names() places it
 	lv_obj_set_clickable(artist_label, false);
 
 	lv_obj_t *row = lv_obj_create(box);
 	lv_obj_remove_style_all(row);
 	lv_obj_set_size(row, text_w, BTN_SIZE);
-	lv_obj_set_pos(row, text_x, COVER_SIZE - BTN_SIZE);
+	lv_obj_align(row, LV_ALIGN_BOTTOM_LEFT, text_x, 0);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scrollable(row, false);

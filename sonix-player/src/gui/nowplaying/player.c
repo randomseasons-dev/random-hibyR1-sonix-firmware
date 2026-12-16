@@ -373,6 +373,7 @@ static int backdrop_w, backdrop_h;	   // size of the controls block it sits behi
 static int backdrop_studio_h;
 static cover_image_t held_backdrop; // the last song's, up until the new one's is made
 static void held_backdrop_drop(void);
+static void cover_request_size(int *w, int *h);
 static void deck_step(int direction);
 static void deck_gesture_cb(lv_event_t *e);
 // The sleeve above the bars, and where it starts, on a page DECK_STAGE_REF high.

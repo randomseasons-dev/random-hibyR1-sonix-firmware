@@ -100,7 +100,9 @@ static int ramp(int p, int from, int to) {
 
 // Draws the cards at `progress`. A card changes between its blurred picture
 // and its sharp one while it travels; one of the two is always solid, so the
-// page never shows through the middle of it.
+// page never shows through the middle of it. The one coming to the front does
+// so early, and the one leaving late, when it is mostly covered: two covers
+// half and half over each other are a muddle.
 static void draw(void) {
 	int p = progress < 0 ? -progress : progress;
 	int dir = progress < 0 ? -1 : 1;
@@ -112,12 +114,12 @@ static void draw(void) {
 	put(out->back, middle - dir * mix(beside, beside * 3 / 2, p), 255 - ramp(p, 0, 700));
 
 	int cy = middle - dir * mix(0, beside, p);
-	put(now->back, cy, ramp(p, 0, 300));
-	put(now->front, cy, 255 - ramp(p, 300, FULL));
+	put(now->back, cy, ramp(p, 550, 650));
+	put(now->front, cy, 255 - ramp(p, 650, FULL));
 
 	cy = middle + dir * mix(beside, 0, p);
-	put(in->back, cy, 255 - ramp(p, 700, FULL));
-	put(in->front, cy, ramp(p, 0, 700));
+	put(in->back, cy, 255 - ramp(p, 200, 400));
+	put(in->front, cy, ramp(p, 0, 200));
 }
 
 // Who is over whom: the one coming to the front on top. At rest the order

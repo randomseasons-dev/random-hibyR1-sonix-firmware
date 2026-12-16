@@ -47,8 +47,8 @@ void back_btn_player_mode(bool in_player);
 void back_btn_player_below_bar(bool below);
 
 // True while the open player shows a loaded cover: the chevron sits on the
-// always-dark artwork backdrop, so it goes white regardless of the theme.
-void back_btn_over_cover(bool over_cover);
+// artwork there, in `ink`, which the player picks to read on it.
+void back_btn_over_cover(bool over_cover, lv_color_t ink);
 
 // The chevron in `color` while `screen` is the page on screen, for a page that
 // paints itself in a colour of its own and needs the arrow to stay readable on
@@ -65,6 +65,7 @@ void back_btn_translate(int32_t x);
 // screen. For a page that wants to put something of its own on the same line as
 // the way back -- the player's Studio arrangement puts the ellipsis there.
 int back_btn_centre_y(void);
+int back_btn_centre_x(void);
 
 // Re-asserts the chevron's visibility against the page actually on screen:
 // hidden on the main menu and the scan pages, shown everywhere else. Cheap and

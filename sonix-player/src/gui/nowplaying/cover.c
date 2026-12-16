@@ -75,6 +75,34 @@ lv_color_t cover_backdrop_hardest(const lv_image_dsc_t *pic, bool *light) {
 	return is_light ? darkest : brightest;
 }
 
+bool cover_spot_colour(const lv_image_dsc_t *pic, int x, int y, int half, lv_color_t *out) {
+	if (!pic || !pic->data || pic->header.cf != LV_COLOR_FORMAT_RGB565) {
+		return false;
+	}
+	uint32_t r = 0, g = 0, b = 0, n = 0;
+	for (int py = y - half; py <= y + half; py += 4) {
+		if (py < 0 || py >= (int)pic->header.h) {
+			continue;
+		}
+		const uint16_t *row = (const uint16_t *)(const void *)(pic->data + (size_t)py * pic->header.stride);
+		for (int px = x - half; px <= x + half; px += 4) {
+			if (px < 0 || px >= (int)pic->header.w) {
+				continue;
+			}
+			uint16_t v = row[px];
+			r += (v >> 11) & 31;
+			g += (v >> 5) & 63;
+			b += v & 31;
+			n++;
+		}
+	}
+	if (n == 0) {
+		return false;
+	}
+	*out = lv_color_make((uint8_t)(r * 255 / 31 / n), (uint8_t)(g * 255 / 63 / n), (uint8_t)(b * 255 / 31 / n));
+	return true;
+}
+
 void cover_set_backdrop_upright(bool upright) { backdrop_upright = upright; }
 
 // ---------------------------------------------------------------------------

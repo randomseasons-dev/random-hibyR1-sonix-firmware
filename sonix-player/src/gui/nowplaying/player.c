@@ -949,6 +949,26 @@ static void paint_play_button(void) {
 	lv_obj_set_style_image_recolor_opa(play_btn_icon, LV_OPA_COVER, 0);
 }
 
+#define LYRICS_FULL 1000 // lyrics_progress with the page all the way in
+static int32_t lyrics_progress; // 0 the sleeve, LYRICS_FULL the words
+
+// The chevron. On the blurred page it takes the type's colour; in the standard
+// arrangement it sits on the sleeve itself, which can be any colour in any
+// theme, so it goes by that corner until the words have pushed the sleeve off
+// (R1 fork 1.5.7: it was lost on a white sleeve in Dark and a black one in Sepia).
+static void paint_chevron(void) {
+	lv_color_t ink = over_ink();
+	lv_color_t under;
+	if (chrome_over_cover && !layout_studio_now && lyrics_progress < LYRICS_FULL / 2 && current_cover.pixels) {
+		int y = back_btn_centre_y() - (cover_box_h - (int)current_cover.dsc.header.h) / 2;
+		int x = back_btn_centre_x() - (cover_box_w - (int)current_cover.dsc.header.w) / 2;
+		if (cover_spot_colour(&current_cover.dsc, x, y, 14, &under)) {
+			ink = theme_ink_on(under);
+		}
+	}
+	back_btn_over_cover(chrome_over_cover, ink);
+}
+
 static void set_over_cover(bool on) {
 	chrome_over_cover = on;
 
@@ -998,7 +1018,7 @@ static void set_over_cover(bool on) {
 	}
 
 	// The floating chevron parks over the artwork's top-left corner.
-	back_btn_over_cover(on);
+	paint_chevron();
 }
 
 // Told before the loaded track's artwork is freed. The screensaver borrows
@@ -1232,9 +1252,6 @@ static int studio_names_top(void) { return studio_box_h - STUDIO_NAMES_H - STUDI
 // way; short of it, it goes back.
 #define LYRICS_COMMIT_FRACTION 4
 #define LYRICS_DRAG_PX 10 // sideways past this, a swipe and not a tap
-// Behind the words on a track with no artwork: dark in either theme, since
-// the words are white.
-#define LYRICS_FULL 1000 // lyrics_progress with the page all the way in
 
 static bool lyrics_wanted;  // pulled in by a swipe
 static bool lyrics_allowed; // wanted, and a file on the card playing
@@ -1242,7 +1259,6 @@ static bool lyrics_now;		// on screen: allowed, and the file has words
 static lv_obj_t *lyrics_pane; // the page: the column and the note
 static cover_image_t lyrics_screen_pic; // the blurred sleeve at the shape of the screen
 static unsigned lyrics_bg_generation;
-static int32_t lyrics_progress; // 0 the sleeve, LYRICS_FULL the words
 // A line tapped: where it plays from, and until when the column waits for the
 // player to get there rather than follow the position from before the jump.
 static int32_t lyrics_tap_ms = -1;
@@ -1654,7 +1670,11 @@ static void lyrics_progress_apply(int32_t progress) {
 	if (progress > LYRICS_FULL) {
 		progress = LYRICS_FULL;
 	}
+	bool words_before = lyrics_progress >= LYRICS_FULL / 2;
 	lyrics_progress = progress;
+	if (words_before != (progress >= LYRICS_FULL / 2)) {
+		paint_chevron(); // what is under it has changed
+	}
 	lyrics_find_sync(progress == LYRICS_FULL);
 	bool rest = progress == 0;
 	int32_t travel = cover_box_w - lyrics_pane_x;
@@ -4549,6 +4569,7 @@ void player_set_statusbar_always(bool on) {
 	}
 	bar_always = on;
 	back_btn_player_below_bar(on);
+	paint_chevron();
 
 	// The marks in the artwork's corner, and everything lined up with the
 	// chevron, follow it down or back up.

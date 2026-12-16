@@ -102,9 +102,10 @@ static lv_obj_t *history_pop(void) {
 static void load_screen(lv_obj_t *target_screen);
 static void chevron_apply_color(void);
 
-// Over the player's blurred artwork, which is washed light in a light theme and
-// darkened in a dark one (R1 fork 1.5.7: it was white in both).
-static lv_color_t chevron_cover_ink(void) { return theme()->dark ? lv_color_white() : theme()->text_primary; }
+// Over the player's artwork: the player says which colour reads on what is
+// under the chevron there (R1 fork 1.5.7: it was white on everything).
+static lv_color_t chevron_ink;
+static lv_color_t chevron_cover_ink(void) { return chevron_ink; }
 
 // Forgets the whole back-stack: the next chevron press lands on the main
 // menu. For pages that end a one-way flow (a finished scan) where walking
@@ -188,6 +189,8 @@ int back_btn_centre_y(void) {
 	}
 	return back_btn_padding + player_top() + lv_obj_get_height(back_btn) / 2;
 }
+
+int back_btn_centre_x(void) { return back_btn_padding + BACK_BTN_SIZE / 2; }
 
 void back_btn_player_below_bar(bool below) {
 	player_bar_shown = below;
@@ -692,8 +695,9 @@ static void chevron_apply_color(void) {
 	}
 }
 
-void back_btn_over_cover(bool over_cover) {
+void back_btn_over_cover(bool over_cover, lv_color_t ink) {
 	chevron_over_cover = over_cover;
+	chevron_ink = ink;
 	chevron_apply_color();
 }
 

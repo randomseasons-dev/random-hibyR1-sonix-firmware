@@ -191,6 +191,10 @@ void cover_set_backdrop_light(bool light);
 // Which of the two it is goes in `light` (R1 fork 1.5.7).
 lv_color_t cover_backdrop_hardest(const lv_image_dsc_t *pic, bool *light);
 
+// The average colour of the square of `half` pixels each way around (x, y), for
+// a mark that sits there. False when no part of it is on the picture.
+bool cover_spot_colour(const lv_image_dsc_t *pic, int x, int y, int half, lv_color_t *out);
+
 // Whether the blurred backdrop is built the right way up.
 //
 // Behind the controls it is turned over: it stands below the sleeve and reads

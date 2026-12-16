@@ -340,6 +340,9 @@ static void *worker_main(void *arg) {
 			pthread_cond_wait(&wake, &lock);
 		}
 		snprintf(path, sizeof(path), "%s", wanted);
+		// Not settled any more, whatever it was: turned away from this one and back
+		// to the last, the last has to be fetched again.
+		settled[0] = '\0';
 		// Only this thread replaces the readings, and only under the lock; the
 		// page reads them under it too.
 		now.path[0] = '\0';

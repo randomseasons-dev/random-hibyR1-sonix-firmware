@@ -171,7 +171,7 @@ static void set_column(int index, const lv_image_dsc_t *art, const airpods_level
 	// On the charger the number goes to the accent colour. The ring keeps
 	// saying how full it is; this says which way it is going.
 	lv_obj_set_style_text_color(column_value[index],
-								level->charge == AIRPODS_CHARGE_CHARGING ? theme()->accent : theme()->text_primary, 0);
+								level->charge == AIRPODS_CHARGE_CHARGING ? theme()->accent_text : theme()->text_primary, 0);
 }
 
 static void hide_column(int index) { lv_obj_set_hidden(columns[index], true); }

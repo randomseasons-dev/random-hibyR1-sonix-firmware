@@ -30,6 +30,9 @@ void iconpacks_apply(lv_obj_t *icon, const lv_image_dsc_t *line, uint32_t scale)
 // A tile page whose tiles' first child is the icon: repainted on a pack or
 // theme change.
 void iconpacks_register_grid(lv_obj_t *grid);
+// Called for each of those pages once its icons are repainted: the packs are not
+// of one size. One listener, gridpage.c.
+void iconpacks_on_grid_painted(void (*cb)(lv_obj_t *grid));
 
 // For pages that hold their own icons (the rearrange lists).
 typedef void (*iconpacks_refresh_cb_t)(void);

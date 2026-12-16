@@ -13,6 +13,7 @@ static int grid_count;
 static iconpacks_refresh_cb_t refresh_cbs[MAX_REFRESH];
 static int refresh_count;
 static bool theme_hooked;
+static void (*grid_painted)(lv_obj_t *grid);
 
 int iconpacks_current(void) {
 	if (current < 0) {
@@ -81,6 +82,9 @@ static void repaint_all(void) {
 				iconpacks_apply(icon, line, LV_SCALE_NONE);
 			}
 		}
+		if (grid_painted) {
+			grid_painted(grid);
+		}
 	}
 	for (int i = 0; i < refresh_count; i++) {
 		refresh_cbs[i]();
@@ -120,6 +124,8 @@ void iconpacks_register_grid(lv_obj_t *grid) {
 		theme_register_refresh(theme_changed);
 	}
 }
+
+void iconpacks_on_grid_painted(void (*cb)(lv_obj_t *grid)) { grid_painted = cb; }
 
 void iconpacks_register_refresh(iconpacks_refresh_cb_t cb) {
 	if (cb && refresh_count < MAX_REFRESH) {

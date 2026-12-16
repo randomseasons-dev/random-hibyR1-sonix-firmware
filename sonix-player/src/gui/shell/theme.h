@@ -21,8 +21,21 @@ typedef struct {
 	lv_color_t fill;   // the filled part of sliders, progress bars and rings; now-playing marks
 	lv_color_t toggle; // a switch that is on
 	lv_color_t select; // the chosen tab, the chosen search pill
+	// The accent as text or a small mark on this theme's pages and cards:
+	// moved towards black or white as far as reading it takes (R1 fork 1.5.7).
+	lv_color_t accent_text;
 	bool dark;
 } theme_palette_t;
+
+// `color` moved towards black or white, whichever is away from `bg`, until it
+// stands out from it by `tenths`/10 to 1 -- the contrast ratio the web measures
+// text by: 45 for text, 30 for icons. Unchanged when it already does.
+#define THEME_READ_TEXT 45
+#define THEME_READ_ICON 30
+lv_color_t theme_readable(lv_color_t color, lv_color_t bg, int tenths);
+
+// The type to set on a filled shape: white, or near-black where white is lost.
+lv_color_t theme_ink_on(lv_color_t bg);
 
 // Shared styles. Widgets add these instead of setting colours themselves,
 // which is what makes switching themes a one-liner: update the style, LVGL

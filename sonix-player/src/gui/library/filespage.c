@@ -767,7 +767,7 @@ static void pick_rebuild(void) {
 		lv_obj_t *glyph = lv_image_create(row);
 		lv_image_set_src(glyph, &icon_folder);
 		lv_obj_add_style(glyph, &theme_style_icon, 0);
-		lv_obj_set_style_image_recolor(glyph, theme()->accent, 0);
+		lv_obj_set_style_image_recolor(glyph, theme()->accent_text, 0);
 		lv_obj_set_style_image_recolor_opa(glyph, LV_OPA_COVER, 0);
 
 		lv_obj_t *label = lv_label_create(row);
@@ -1014,7 +1014,7 @@ static void build_row(int index) {
 	lv_obj_add_style(glyph, &theme_style_icon, 0);
 	// A folder in the accent, everything else in the quiet text colour: the one
 	// thing worth telling apart at a glance is what can be entered.
-	lv_obj_set_style_image_recolor(glyph, entry->dir ? theme()->accent : theme()->text_secondary, 0);
+	lv_obj_set_style_image_recolor(glyph, entry->dir ? theme()->accent_text : theme()->text_secondary, 0);
 	lv_obj_set_style_image_recolor_opa(glyph, LV_OPA_COVER, 0);
 
 	lv_obj_t *label = lv_label_create(row);

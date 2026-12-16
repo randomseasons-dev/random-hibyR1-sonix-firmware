@@ -113,6 +113,9 @@ void switcher_attach_home_swipe(lv_indev_t *indev);
 // page that asks before leaving (see switcher_back_guard_asks), does nothing
 // on the main menu or a page without a chevron. UI thread only.
 void switcher_go_home(void);
+// True while a page's guard is being asked by the way home, so that a page that
+// is left after its question knows where to (R1 fork 1.5.7).
+bool switcher_is_going_home(void);
 // Marks `screen` as a page whose back guard asks before a mode is taken down;
 // the swipe home runs that guard instead of leaving past it.
 void switcher_back_guard_asks(lv_obj_t *screen);

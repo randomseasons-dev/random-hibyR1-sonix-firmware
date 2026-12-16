@@ -110,7 +110,7 @@ static void refresh(void) {
 		// the accent is what says so -- without it the order of the list would
 		// look like a preference rather than a decision.
 		bool is_default = i == 0;
-		lv_obj_set_style_text_color(entries[i].name, is_default ? theme()->accent : theme()->text_primary, 0);
+		lv_obj_set_style_text_color(entries[i].name, is_default ? theme()->accent_text : theme()->text_primary, 0);
 	}
 
 	lv_obj_set_y(others_heading, others_heading_y());

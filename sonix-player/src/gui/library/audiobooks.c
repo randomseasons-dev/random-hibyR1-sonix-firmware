@@ -1597,7 +1597,7 @@ static void build_scan_page(gui_config_t *cfg) {
 
 	scan_count_label = lv_label_create(container);
 	lv_label_set_text(scan_count_label, "0");
-	lv_obj_set_style_text_color(scan_count_label, theme()->accent, 0);
+	lv_obj_set_style_text_color(scan_count_label, theme()->accent_text, 0);
 	lv_obj_set_style_text_font(scan_count_label, &font_ui_32, 0);
 
 	scan_status_label = lv_label_create(container);

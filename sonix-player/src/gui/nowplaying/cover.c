@@ -35,12 +35,45 @@
 
 // How far the backdrop is pushed towards black (dark theme) or white (light
 // theme) so the text on top of it stays readable. 100 = untouched.
-#define BACKDROP_BRIGHTNESS_PCT 42
+#define BACKDROP_DARK_PCT 34  // of the picture's own light kept (R1 fork 1.5.7: was 42)
+#define BACKDROP_LIGHT_PCT 26 // of its distance from white kept (was 42)
 
 static bool backdrop_light;
 static bool backdrop_upright;
 
 void cover_set_backdrop_light(bool light) { backdrop_light = light; }
+
+// Every 12th pixel each way: the picture is a blur, so the ones between say
+// nothing new.
+lv_color_t cover_backdrop_hardest(const lv_image_dsc_t *pic, bool *light) {
+	lv_color_t darkest = lv_color_black(), brightest = lv_color_black();
+	int low = 256, high = -1;
+	if (pic && pic->data && pic->header.cf == LV_COLOR_FORMAT_RGB565) {
+		for (uint32_t y = 0; y < pic->header.h; y += 12) {
+			const uint16_t *row = (const uint16_t *)(const void *)(pic->data + (size_t)y * pic->header.stride);
+			for (uint32_t x = 0; x < pic->header.w; x += 12) {
+				uint16_t v = row[x];
+				int r = ((v >> 11) & 31) * 255 / 31, g = ((v >> 5) & 63) * 255 / 63, b = (v & 31) * 255 / 31;
+				int luma = (r * 299 + g * 587 + b * 114) / 1000;
+				if (luma < low) {
+					low = luma;
+					darkest = lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
+				}
+				if (luma > high) {
+					high = luma;
+					brightest = lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
+				}
+			}
+		}
+	}
+	// The dark treatment never gets past 34 per cent, the light one never
+	// under 74, so the two cannot be mistaken for each other.
+	bool is_light = low <= 255 && low > 128;
+	if (light) {
+		*light = is_light;
+	}
+	return is_light ? darkest : brightest;
+}
 
 void cover_set_backdrop_upright(bool upright) { backdrop_upright = upright; }
 
@@ -768,9 +801,9 @@ static bool make_backdrop(const raw_image_t *src, int box_w, int box_h, bool fro
 	// be, the title has to stay readable on top of it.
 	for (int i = 0; i < box_w * box_h * 3; i++) {
 		if (backdrop_light) {
-			rgb[i] = (uint8_t)(255 - ((255 - rgb[i]) * BACKDROP_BRIGHTNESS_PCT) / 100);
+			rgb[i] = (uint8_t)(255 - ((255 - rgb[i]) * BACKDROP_LIGHT_PCT) / 100);
 		} else {
-			rgb[i] = (uint8_t)((rgb[i] * BACKDROP_BRIGHTNESS_PCT) / 100);
+			rgb[i] = (uint8_t)((rgb[i] * BACKDROP_DARK_PCT) / 100);
 		}
 	}
 
@@ -1235,9 +1268,9 @@ bool cover_blur_fill(const cover_image_t *src, int out_w, int out_h, cover_image
 
 	for (int i = 0; i < out_w * out_h * 3; i++) {
 		if (backdrop_light) {
-			big[i] = (uint8_t)(255 - ((255 - big[i]) * BACKDROP_BRIGHTNESS_PCT) / 100);
+			big[i] = (uint8_t)(255 - ((255 - big[i]) * BACKDROP_LIGHT_PCT) / 100);
 		} else {
-			big[i] = (uint8_t)((big[i] * BACKDROP_BRIGHTNESS_PCT) / 100);
+			big[i] = (uint8_t)((big[i] * BACKDROP_DARK_PCT) / 100);
 		}
 	}
 
@@ -1788,160 +1821,6 @@ bool cover_scaled_copy(const cover_image_t *src, int size, cover_image_t *out) {
 		out->tone_luma = src->tone_luma;
 		out->tone_light = src->tone_light;
 	}
-	return ok;
-}
-
-// The card's two pictures: RGB565 with an alpha plane after it.
-static bool card_alloc(int w, int h, cover_image_t *out) {
-	memset(out, 0, sizeof(*out));
-	out->pixels = calloc((size_t)w * h, 3);
-	if (!out->pixels) {
-		return false;
-	}
-	out->dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-	out->dsc.header.cf = LV_COLOR_FORMAT_RGB565A8;
-	out->dsc.header.w = (uint32_t)w;
-	out->dsc.header.h = (uint32_t)h;
-	out->dsc.header.stride = (uint32_t)w * 2;
-	out->dsc.data_size = (uint32_t)w * h * 3;
-	out->dsc.data = out->pixels;
-	return true;
-}
-
-// 0 at 0 and 255 at `span`, slow at both ends.
-static int card_curve(int at, int span) {
-	if (at <= 0) {
-		return 0;
-	}
-	if (at >= span) {
-		return 255;
-	}
-	// 3t^2 - 2t^3, the polynomial beside the cosine: within one part in a
-	// hundred of it, and in whole numbers.
-	int64_t a = at, s = span;
-	return (int)(255 * a * a * (3 * s - 2 * a) / (s * s * s));
-}
-
-static bool card_front(const cover_image_t *src, uint16_t plain, int size, cover_image_t *out) {
-	int m = COVER_CARD_SHADOW;
-	int w = size + 2 * m;
-	if (!card_alloc(w, size, out)) {
-		return false;
-	}
-	uint16_t *colour = (uint16_t *)out->pixels;
-	uint8_t *alpha = out->pixels + (size_t)w * size * 2;
-	int edge = size * 15 / 100;
-
-	for (int y = 0; y < size; y++) {
-		int from_edge = y < size - 1 - y ? y : size - 1 - y;
-		int row = card_curve(from_edge, edge);
-		uint16_t *c = colour + (size_t)y * w;
-		uint8_t *a = alpha + (size_t)y * w;
-		for (int x = 0; x < m; x++) {
-			// Black, at most a third, gone at the far edge.
-			int dark = 90 * (x + 1) * (x + 1) / (m * m) * row / 255;
-			a[x] = (uint8_t)dark;
-			a[w - 1 - x] = (uint8_t)dark;
-		}
-		if (src) {
-			const uint8_t *from = src->pixels + (size_t)y * src->dsc.header.stride;
-			memcpy(c + m, from, (size_t)size * 2);
-		} else {
-			for (int x = 0; x < size; x++) {
-				c[m + x] = plain;
-			}
-		}
-		if (row == 255 || row == 0) {
-			memset(a + m, row, (size_t)size);
-			continue;
-		}
-		// A fine dither in the dissolving part: on a 16-bit panel a smooth
-		// ramp shows as stripes without it.
-		for (int x = 0; x < size; x++) {
-			a[m + x] = dither_channel(row, BAYER4[y & 3][x & 3] * 2);
-		}
-	}
-	return true;
-}
-
-static bool card_back(const cover_image_t *src, uint16_t plain, int size, cover_image_t *out) {
-	int m = COVER_CARD_SOFT;
-	int w = size + 2 * m;
-	if (!card_alloc(w, w, out)) {
-		return false;
-	}
-	uint16_t *colour = (uint16_t *)out->pixels;
-	uint8_t *alpha = out->pixels + (size_t)w * w * 2;
-	for (int y = 0; y < w; y++) {
-		int dy = y < w - 1 - y ? y : w - 1 - y;
-		for (int x = 0; x < w; x++) {
-			int dx = x < w - 1 - x ? x : w - 1 - x;
-			alpha[(size_t)y * w + x] = (uint8_t)(card_curve(dy + 1, 2 * m) * card_curve(dx + 1, 2 * m) / 255);
-		}
-	}
-	if (!src) {
-		for (int i = 0; i < w * w; i++) {
-			colour[i] = plain;
-		}
-		return true;
-	}
-
-	raw_image_t raw;
-	if (!raw_from_cover(src, &raw)) {
-		cover_free(out);
-		return false;
-	}
-	crop_t whole = {0, 0, raw.w, raw.h};
-	uint8_t *rgb = resample_rgb(&raw, &whole, size, size, false);
-	raw_free(&raw);
-	uint8_t *scratch = rgb ? malloc((size_t)size * size * 3) : NULL;
-	if (!scratch) {
-		free(rgb);
-		cover_free(out);
-		return false;
-	}
-	box_blur_pass(rgb, scratch, size, size, 3);
-	box_blur_pass(rgb, scratch, size, size, 2);
-	free(scratch);
-	for (int y = 0; y < w; y++) {
-		int sy = y - m < 0 ? 0 : y - m >= size ? size - 1 : y - m;
-		for (int x = 0; x < w; x++) {
-			int sx = x - m < 0 ? 0 : x - m >= size ? size - 1 : x - m;
-			const uint8_t *px = rgb + ((size_t)sy * size + sx) * 3;
-			int offset = BAYER4[y & 3][x & 3];
-			colour[(size_t)y * w + x] = rgb_to_rgb565(dither_channel(px[0], offset), dither_channel(px[1], offset),
-													  dither_channel(px[2], offset));
-		}
-	}
-	free(rgb);
-	return true;
-}
-
-bool cover_card_images(const cover_image_t *src, uint32_t plain, int front, int back, cover_image_t *front_out,
-					   cover_image_t *back_out) {
-	memset(front_out, 0, sizeof(*front_out));
-	memset(back_out, 0, sizeof(*back_out));
-	if (front < 32 || back < 32) {
-		return false;
-	}
-	cover_image_t fitted;
-	memset(&fitted, 0, sizeof(fitted));
-	if (src && src->pixels && ((int)src->dsc.header.w != front || (int)src->dsc.header.h != front)) {
-		if (!cover_scaled_copy(src, front, &fitted)) {
-			return false;
-		}
-		src = &fitted;
-	}
-	if (src && !src->pixels) {
-		src = NULL;
-	}
-	uint16_t flat = rgb_to_rgb565_rounded((plain >> 16) & 0xFF, (plain >> 8) & 0xFF, plain & 0xFF);
-	bool ok = card_front(src, flat, front, front_out) && card_back(src, flat, back, back_out);
-	if (!ok) {
-		cover_free(front_out);
-		cover_free(back_out);
-	}
-	cover_free(&fitted);
 	return ok;
 }
 

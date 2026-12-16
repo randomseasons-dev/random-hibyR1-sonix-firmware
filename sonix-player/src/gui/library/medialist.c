@@ -1049,7 +1049,7 @@ static void row_update_playmark(panel_t *p, row_t *row) {
 		if (p->tinted) {
 			lv_obj_set_style_text_color(row->number, playing ? p->tint_ink : p->tint_dim, 0);
 		} else if (playing) {
-			lv_obj_set_style_text_color(row->number, theme()->accent, 0);
+			lv_obj_set_style_text_color(row->number, theme()->accent_text, 0);
 		} else {
 			lv_obj_remove_local_style_prop(row->number, LV_STYLE_TEXT_COLOR, 0);
 		}
@@ -1229,7 +1229,7 @@ static void row_update_selection(panel_t *p, row_t *row, const char *name, const
 	char buf[16];
 	bool chosen = p->selecting && sel_find(p, row_key(p, row->index, name, path, buf, sizeof(buf))) >= 0;
 	if (chosen) {
-		lv_obj_set_style_image_recolor(row->check, p->tinted ? p->tint_ink : theme()->accent, 0);
+		lv_obj_set_style_image_recolor(row->check, p->tinted ? p->tint_ink : theme()->accent_text, 0);
 		lv_obj_set_hidden(row->check, false);
 	} else {
 		lv_obj_set_hidden(row->check, true);
@@ -2497,7 +2497,7 @@ static void reorder_icon_paint(panel_t *p) {
 	}
 	lv_obj_t *glyph = lv_obj_get_child(p->reorder_btn, 0);
 	if (glyph) {
-		lv_obj_set_style_image_recolor(glyph, p->reordering ? theme()->accent : theme()->text_primary, 0);
+		lv_obj_set_style_image_recolor(glyph, p->reordering ? theme()->accent_text : theme()->text_primary, 0);
 	}
 }
 
@@ -4291,7 +4291,7 @@ static void head_paint(panel_t *p) {
 	local_color(p->head_title, LV_STYLE_TEXT_COLOR, 0, t, p->tint_ink);
 	if (p->head_artist) {
 		// The artist in the accent, as the theme has it, or in the ink.
-		lv_obj_set_style_text_color(p->head_artist, t ? p->tint_ink : theme()->accent, 0);
+		lv_obj_set_style_text_color(p->head_artist, t ? p->tint_ink : theme()->accent_text, 0);
 	}
 	local_color(p->head_meta, LV_STYLE_TEXT_COLOR, 0, t, p->tint_dim);
 
@@ -4334,7 +4334,7 @@ static void page_paint(panel_t *p) {
 		}
 		row_update_playmark(p, row); // the number's colour depends on the mark
 		if (!lv_obj_is_hidden(row->check)) {
-			lv_obj_set_style_image_recolor(row->check, t ? p->tint_ink : theme()->accent, 0);
+			lv_obj_set_style_image_recolor(row->check, t ? p->tint_ink : theme()->accent_text, 0);
 		}
 	}
 
@@ -5092,12 +5092,12 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 		// Lit in the accent on the records: the button is a state, not an
 		// action that happens once.
 		lv_obj_set_style_image_recolor(lv_obj_get_child(p->album_btn, 0),
-									   artist_albums ? theme()->accent : theme()->text_primary, 0);
+									   artist_albums ? theme()->accent_text : theme()->text_primary, 0);
 	}
 	if (p->reverse_btn) {
 		// Lit in the accent colour for as long as the list is reversed.
 		lv_obj_set_style_image_recolor(lv_obj_get_child(p->reverse_btn, 0),
-									   fav_reversed ? theme()->accent : theme()->text_primary, 0);
+									   fav_reversed ? theme()->accent_text : theme()->text_primary, 0);
 	}
 	// R1 fork 1.5.4: by artist is not by title either, so no letter strip.
 	bool by_date = sort_by_date(p) || sort_by_year(p) || (sort_can_artist(p->kind, p->filter) && sort_is_artist(p->kind));

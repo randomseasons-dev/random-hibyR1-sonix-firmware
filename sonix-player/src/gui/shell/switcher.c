@@ -102,6 +102,10 @@ static lv_obj_t *history_pop(void) {
 static void load_screen(lv_obj_t *target_screen);
 static void chevron_apply_color(void);
 
+// Over the player's blurred artwork, which is washed light in a light theme and
+// darkened in a dark one (R1 fork 1.5.7: it was white in both).
+static lv_color_t chevron_cover_ink(void) { return theme()->dark ? lv_color_white() : theme()->text_primary; }
+
 // Forgets the whole back-stack: the next chevron press lands on the main
 // menu. For pages that end a one-way flow (a finished scan) where walking
 // back through the flow's screens would make no sense.
@@ -276,7 +280,7 @@ static void back_underlay_build(void) {
 		int y = back_btn_padding + (going_to_player ? BACK_BTN_PLAYER_TOP : back_btn_top_bar_height);
 		lv_obj_set_pos(chevron, back_btn_padding + 10, y + 10);
 		if (going_to_player && chevron_over_cover) {
-			lv_obj_set_style_image_recolor(chevron, lv_color_white(), 0);
+			lv_obj_set_style_image_recolor(chevron, chevron_cover_ink(), 0);
 		} else {
 			lv_obj_set_style_image_recolor(chevron, theme()->text_primary, 0);
 		}
@@ -670,15 +674,14 @@ void switch_screen_cb(lv_event_t *e) {
 }
 
 // The chevron sits over the artwork when the player is open with a cover
-// loaded, and the artwork backdrop is always the dark treatment, so there it
-// must be light regardless of the theme. Both halves of that condition are
+// loaded, where it takes the type's colour on that page. Both halves of that condition are
 // tracked, because either can change while the other holds.
 static void chevron_apply_color(void) {
 	if (!back_btn_icon) {
 		return;
 	}
 	if (chevron_in_player && chevron_over_cover) {
-		lv_obj_set_style_image_recolor(back_btn_icon, lv_color_white(), 0);
+		lv_obj_set_style_image_recolor(back_btn_icon, chevron_cover_ink(), 0);
 		lv_obj_set_style_image_recolor_opa(back_btn_icon, LV_OPA_COVER, 0);
 	} else if (!chevron_in_player && chevron_tint_screen && chevron_page == chevron_tint_screen) {
 		lv_obj_set_style_image_recolor(back_btn_icon, chevron_tint, 0);
@@ -834,6 +837,10 @@ void switcher_back_guard_asks(lv_obj_t *screen) {
 	home_asks[home_asks_n++] = screen;
 }
 
+static bool going_home;
+
+bool switcher_is_going_home(void) { return going_home; }
+
 void switcher_go_home(void) {
 	if (!main_menu_screen || back_anim_running) {
 		return;
@@ -848,7 +855,10 @@ void switcher_go_home(void) {
 	for (int i = 0; i < home_asks_n; i++) {
 		if (home_asks[i] == active) {
 			bool (*guard)(void) = active_back_guard();
-			if (guard && guard()) {
+			going_home = true;
+			bool asked = guard && guard();
+			going_home = false;
+			if (asked) {
 				return; // the page's own question is up; it decides
 			}
 		}

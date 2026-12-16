@@ -114,7 +114,12 @@ static void refresh(void) {
 			continue;
 		}
 		lv_obj_set_hidden(entries[i].row, false);
-		iconpacks_apply(entries[i].icon, music_tile_icon(row_button[i]), ICON_SCALE); // R1 fork 1.5.4
+		// R1 fork 1.5.7: to fill the box whatever the pack, whose pictures differ in size.
+		const lv_image_dsc_t *picture = music_tile_icon(row_button[i]);
+		const lv_image_dsc_t *shown = picture;
+		iconpacks_lookup(picture, iconpacks_current(), &shown, NULL);
+		iconpacks_apply(entries[i].icon, picture,
+						shown->header.w ? (uint32_t)(LV_SCALE_NONE * ICON_BOX / shown->header.w) : ICON_SCALE);
 		lv_label_set_text(entries[i].name, tr(music_tile_tag(row_button[i])));
 	}
 

@@ -7,7 +7,6 @@
 
 #include "src/gui/library/browser.h"
 #include "src/gui/library/libraryscan.h"
-#include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/shell/edgehint.h"
 #include "src/gui/shell/gridpage.h"
 #include "src/gui/shell/gui.h"
@@ -341,10 +340,6 @@ void music_init(gui_config_t *cfg) {
 	tile_grid = grid;
 	gridpage_set_scrolling(grid);
 	music_rebuild_tiles();
-
-	// The pull from the bottom edge that opens the album carousel. It goes on
-	// the grid because that is where a tile's press stops bubbling.
-	coverflow_attach_edge(grid, cfg);
 
 	// Two buttons in the corner, so the heading has to be told to clear them.
 	settingsrow_title_corner_slots(settingsrow_title(music_screen, cfg, "music"), cfg, 2);

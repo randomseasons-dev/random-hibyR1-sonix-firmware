@@ -11,8 +11,8 @@
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/nowplaying/chapters.h"
 #include "src/gui/nowplaying/cover.h"
+#include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/nowplaying/coverloader.h"
-#include "src/gui/nowplaying/deck.h"
 #include "src/gui/nowplaying/pulse.h"
 #include "src/system/audio/envelope.h"
 #include "src/gui/nowplaying/lyricsearch.h"
@@ -57,7 +57,6 @@
 #include "src/system/streaming/tidalcache.h"
 #include "src/system/streaming/tidalsync.h"
 #include "src/system/core/utils.h"
-#include "src/system/audio/waveform.h"
 #include "src/system/net/wifi.h"
 
 #include "lvgl/src/core/lv_obj_event_private.h"
@@ -72,7 +71,7 @@ static lv_obj_t *song_title_label;
 static lv_obj_t *song_artist_label;
 static lv_obj_t *format_label; // "16/44.1 FLAC", right of the artist line
 static lv_obj_t *fav_btn_obj;  // the button it sits on, hidden on a book
-static lv_obj_t *controls_row; // transport row: where the ellipsis lives, and the star in Studio
+static lv_obj_t *controls_row; // transport row: where the ellipsis lives, and the star in Waveform
 static lv_obj_t *fav_btn_icon; // the star above it
 
 static void update_fav_button(void);
@@ -80,12 +79,11 @@ static void update_speed_button(void);
 static void update_format_label(const device_state_t *state);
 static void update_repeat_button(void);
 
-// The colour the chrome on this page is drawn in: the theme's accent normally,
-// and the sleeve's own while the alternative layout is up. Everything else on
-// that layout takes its colour from the record -- the pills, the star's disc,
-// the shape of the track -- and a blue play button in the middle of it was the
-// one thing that still belonged to some other page.
+// The colour the chrome on this page is drawn in: the theme's accent, or the
+// sleeve's own when the setting asks for it.
 static lv_color_t chrome_accent(void);
+static lv_color_t accent_raw(void);
+static lv_color_t lyrics_page(void);
 static void paint_play_button(void);
 static lv_obj_t *progress_slider;
 static lv_obj_t *elapsed_label; // start of the track, under the left end of the bar
@@ -112,7 +110,7 @@ static bool sheet_open; // the player panel is the page on show
 // "Always show the status bar" (Settings > Appearance): the bar stays up over
 // the player too. Over the picture that runs to the top edge -- Standard and
 // Waveform -- it blurs and dims what lies under it as it is drawn, like the
-// block behind the controls; Studio, whose whole background is that blurred
+// block behind the controls; Waveform, whose whole background is that blurred
 // picture already, moves down under it instead, the chevron and the heading
 // with it (back_btn_player_below_bar).
 static bool bar_always;
@@ -185,7 +183,7 @@ static int polls_since_stop = POLLS_FAST_AFTER_STOP;
 #define PLAYER_MENU_PAD_VER 10
 #define PLAYER_MENU_GAP 12
 
-// Studio keeps only the bar, the clocks and the transport in the controls
+// Waveform keeps only the bar, the clocks and the transport in the controls
 // block, pushed to the bottom, with the gaps between them the standard
 // arrangement has; the panel with the sleeve takes the rest of the screen
 // above them. This is their height at PLAYER_MENU_GAP; a taller panel adds
@@ -259,11 +257,8 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 // Standard is sleeve on top, and under it a block with the title, the star, the
 // format, a bar and the transport.
 //
-// Alternative moves the track's own things onto the sleeve -- the title and
-// artist in a pill in one bottom corner, the star in a disc in the other -- and
-// turns the progress bar into the shape of the track. Everything it draws takes
-// its colour from the sleeve rather than from the theme, which is why it only
-// looks like anything at all over artwork.
+// Waveform has no sleeve: a shape that moves with the song fills the page over
+// the blurred artwork, with the names under it (pulse.c).
 //
 // One set of widgets, moved between parents, and not two pages: the title, the
 // star and the transport all have behaviour behind them, and a second copy of
@@ -278,107 +273,48 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 #define PROGRESS_KNOB_GROW 9	 // how far the knob grows past the track
 #define PROGRESS_KNOB_RING 5
 
-// How the shape of the track is drawn, and how much room it gets. The bars are
-// wide and well apart with rounded ends rather than a comb of hairlines: at
-// this size a hairline is one pixel of a colour that is half background, and
-// the whole thing reads as noise.
-#define WAVE_HEIGHT 64
-#define WAVE_BAR_GAP 3
-#define WAVE_MIN_BAR 3	  // a silent column is still a mark, not a hole
-#define WAVE_PAST_OPA 255 // the part already played
-#define WAVE_TODO_OPA 80  // and the part still to come
-
-// How far the pills and the disc sit in from the corner of the sleeve, and how
-// big the disc is.
-#define ALT_PAD 16
-#define ALT_FAV_SIZE 64
-#define ALT_PILL_PAD_H 18 // what a pill keeps to the left and right of its text
-#define ALT_PILL_PAD_V 8
-// How far past its own edges a transport button takes a press in this
-// arrangement: into the gaps between them. The star takes the whole of its disc
-// instead (apply_layout()).
-#define ALT_EXT_CLICK 14
 #define FAV_BTN_W 48
 #define FAV_BTN_H 44
 
 // What the sleeve's colour becomes once it has to be painted rather than
-// thrown.
-//
-// album_tone is stretched to full strength (cover_tone_stretched), the way
-// cover_dominant_tone() answers for Cover Flow, where it is a light behind the
-// record and a light that is not strong is not seen. Poured into a solid pill the same number is a poster
-// colour -- which is the complaint. So the hue is kept and everything else is
-// pinned: the surface keeps a third of its distance from grey and sits at a
-// fixed low brightness, the ink on it is always the same white, and the mark
-// the waveform draws keeps rather more colour and a fixed high brightness so it
-// still reads over a dark blurred sleeve. Two roles, one hue -- every album
-// then looks like the same player rather than like a different skin.
-#define ALT_SURFACE_SAT 34	// per cent of the distance from grey kept
-#define ALT_SURFACE_LUMA 58 // and where it sits on 0..255
-#define ALT_MARK_SAT 72
-#define ALT_MARK_LUMA 196
+// thrown: album_tone is stretched to full strength (cover_tone_stretched), so
+// the hue is kept and its strength and brightness are set here.
+#define TONE_SAT 72		   // per cent of the distance from grey kept
+#define TONE_LUMA_DARK 196 // how light it is on a dark page
+#define TONE_LUMA_LIGHT 88 // and on a light one
 
 // The setting, and whether it is in force right now.
 //
-// They are two different things because the alternative arrangement is built
-// around a file on the card: the shape of the track comes from decoding it, the
-// colour from its sleeve, and the pill in the corner from tags. A radio station
-// has no length to draw, a stream from a phone has no file to read ahead of,
-// and a Qobuz track is a cache entry that will be gone tomorrow. So the setting
-// says what the user wants for their music, and `layout_alt_now` says whether
+// They are two different things because the Waveform arrangement is built
+// around a file on the card: what it draws comes from decoding the file. A
+// radio station or a stream from a phone has no file to read ahead of, and a
+// Qobuz track is a cache entry that will be gone tomorrow. So the setting says
+// what the user wants for their music, and `layout_studio_now` says whether
 // what is playing is music of that kind. Everything that draws asks the second.
+//
+// The widgets of that arrangement are called studio_ for the one they were
+// built for, which is gone: the blurred sleeve behind the whole screen and the
+// names at the foot of the panel (R1 fork 1.5.7).
 static player_layout_t layout_choice; // the setting, saved in the config
-static bool layout_alt_now;		// and whether the current source can use it
-static bool layout_studio_now;	// likewise for the third arrangement
-// R1 fork 1.5.6-beta1: Cards and the moving bars are Studio with something else
-// in its middle and the names under it: PLAYER_LAYOUT_CARDS or
-// PLAYER_LAYOUT_PULSE here, with layout_studio_now set too, or
-// PLAYER_LAYOUT_STANDARD for neither.
-static player_layout_t layout_deck_now = PLAYER_LAYOUT_STANDARD;
-static int cover_asked_w; // the size the sleeve on hand was asked for at
+static bool layout_studio_now; // Waveform, and the current source can use it
 static void pulse_sync(void);
-static void deck_sync(const device_state_t *state, bool animate);
-// The shape of the track and the sleeve's colour: up with the alternative
-// layout, and kept when the words are shown over it.
-static bool layout_wave_now;
 
 static uint32_t album_tone; // the sleeve's colour, 0 when there is no sleeve
-// The setting that has the Standard and Studio arrangements wear the sleeve's
-// colour as their accent too, as Waveform always does.
+// The setting that has the page wear the sleeve's colour as its accent.
 static bool cover_accent;
 
 static lv_obj_t *song_text_obj; // the title and artist, wherever they live now
 static lv_obj_t *song_side_obj; // the star and the format, likewise
 static void align_title_with_star(void);
-static lv_obj_t *alt_text_col;	// the two pills, stacked at the foot of the sleeve
-static lv_obj_t *alt_title_pill;
-static lv_obj_t *alt_artist_pill;
-static lv_obj_t *alt_fav_circle;
-static lv_obj_t *wave_box;
-static lv_obj_t *wave_canvas;
-static uint8_t *wave_buf;
-static int wave_w; // the buffer's width, which is what the painting must use
-static uint8_t wave_bars[WAVEFORM_BARS];
-// How many columns of this track's shape are known, from the left: all of them
-// once it has been worked out, fewer while the worker is still reading the
-// file, and the rest are drawn flat until they arrive.
-static int wave_ready;
-static int wave_drawn = -1; // where the playhead was, in pixels, when it was drawn
-static uint32_t wave_drawn_tone = 1;
+static lv_obj_t *studio_box; // what the Waveform arrangement is laid out on
 static int backdrop_w, backdrop_h;	   // size of the controls block it sits behind
-// Studio shows the same blurred copy behind the whole screen, so there it is
+// Waveform shows the same blurred copy behind the whole screen, so there it is
 // asked for at that shape instead: a picture made for the block behind the
 // controls is a third of the height and stretching it up is both distorted and
 // coarse. `backdrop_is_studio` is the shape the picture on hand was made at.
 static int backdrop_studio_h;
 static cover_image_t held_backdrop; // the last song's, up until the new one's is made
 static void held_backdrop_drop(void);
-static void cover_request_size(int *w, int *h);
-static void deck_step(int direction);
-static void deck_gesture_cb(lv_event_t *e);
-// The sleeve above the bars, and where it starts, on a page DECK_STAGE_REF high.
-#define PULSE_COVER 270
-#define PULSE_COVER_TOP 62
 static bool backdrop_is_studio;
 
 static double current_total_length = 0; // cached from the last device_state snapshot, so slider math works between polls
@@ -468,18 +404,6 @@ static void apply_live_mode(bool live) {
 			lv_obj_set_hidden(below_slider_obj, true);
 		} else {
 			lv_obj_set_hidden(below_slider_obj, false);
-		}
-	}
-
-	// The shape of the track goes with the bar, and comes back only if the
-	// alternative layout is the one up -- it is not in the list above because
-	// that list has no idea which arrangement is on screen, and unhiding it in
-	// the standard one would leave an empty strip under the title.
-	if (wave_box) {
-		if (live || !layout_wave_now) {
-			lv_obj_set_hidden(wave_box, true);
-		} else {
-			lv_obj_set_hidden(wave_box, false);
 		}
 	}
 
@@ -955,8 +879,7 @@ static void prefetch_next_cover(void);
 // no-cover panel keeps following the theme.
 // The picture at the width of the screen, and the note that stands in for it.
 //
-// One place, because Studio hides both -- the sleeve there is a smaller picture
-// of its own over the blurred copy -- and the artwork arrives on a worker, so
+// One place, because Waveform hides both and the artwork arrives on a worker, so
 // whatever the arrangement did when it was set up would be undone the moment a
 // cover landed.
 static void cover_show(bool have_cover) {
@@ -983,7 +906,19 @@ static void cover_show(bool have_cover) {
 // white (cover_set_backdrop_light), so what sits on it is the theme's own dark
 // ink; in a dark theme it stays the white it always was.
 static lv_color_t over_ink(void) { return theme()->dark ? lv_color_white() : theme()->text_primary; }
-static lv_color_t over_dim(void) { return theme()->dark ? lv_color_make(200, 200, 200) : theme()->text_secondary; }
+
+// Where type is hardest to read on the blurred sleeve behind the controls,
+// measured when the sleeve arrives, and what the same question answers without
+// one (R1 fork 1.5.7).
+static lv_color_t backdrop_hardest;
+static lv_color_t lyrics_hardest;
+
+static lv_color_t chrome_page(void) { return chrome_over_cover ? backdrop_hardest : theme()->panel; }
+
+static lv_color_t over_dim(void) {
+	lv_color_t dim = theme()->dark ? lv_color_make(200, 200, 200) : theme()->text_secondary;
+	return theme_readable(dim, chrome_page(), THEME_READ_TEXT);
+}
 
 // The play disc and the mark on it, always together: painted apart, one of them
 // was left in the other's colour and the mark vanished (1.5.5-beta1).
@@ -998,14 +933,14 @@ static void paint_play_button(void) {
 	}
 	lv_color_t accent = chrome_accent();
 	lv_color_t disc = lv_color_white();
-	lv_color_t mark = accent;
+	lv_color_t mark = theme_readable(accent_raw(), disc, THEME_READ_ICON);
 	if (!theme()->dark) {
 		disc = theme()->surface_pressed;
+		mark = theme_readable(accent_raw(), disc, THEME_READ_ICON);
 		if (chrome_over_cover) {
 			disc = accent;
 			// The accent can be the sleeve's own colour, which can be pale.
-			int luma = (accent.red * 299 + accent.green * 587 + accent.blue * 114) / 1000;
-			mark = luma > 180 ? lv_color_hex(0x1A1A1A) : lv_color_white();
+			mark = theme_ink_on(disc);
 		}
 	}
 	lv_obj_set_style_bg_color(play_btn, disc, 0);
@@ -1145,30 +1080,26 @@ static lv_color_t tone_shaped(int sat, int want) {
 	return lv_color_make((uint8_t)r, (uint8_t)g, (uint8_t)b);
 }
 
-// What the pills and the disc are filled with, and what the waveform is drawn
-// in. Cover Flow throws the same hue under the record in the middle, which is
-// what makes the two pages look like they belong to the same player.
-static lv_color_t alt_surface(void) { return tone_shaped(ALT_SURFACE_SAT, ALT_SURFACE_LUMA); }
-static lv_color_t alt_mark(void) { return tone_shaped(ALT_MARK_SAT, ALT_MARK_LUMA); }
-
-// The accent the transport, the progress bar and the sung line wear: the
-// sleeve's colour in the Waveform arrangement, and in the other two as well
-// when the setting asks for it and there is a sleeve to take it from. The same
-// shade in all three, light enough to read over the dark backdrop every
-// arrangement puts behind a sleeve.
-static lv_color_t chrome_accent(void) {
-	if (layout_wave_now || (cover_accent && album_tone)) {
-		return alt_mark();
+// The accent before anything is asked of it: the theme's, or the sleeve's own
+// colour when the setting asks for it and there is a sleeve to take it from,
+// light on a dark page and dark on a light one.
+static lv_color_t accent_raw(void) {
+	if (cover_accent && album_tone) {
+		return tone_shaped(TONE_SAT, theme()->dark ? TONE_LUMA_DARK : TONE_LUMA_LIGHT);
 	}
 	return theme()->accent;
 }
 
-// The type on that surface. Worked out rather than fixed so that a change to
-// ALT_SURFACE_LUMA cannot quietly leave the title unreadable.
-static lv_color_t alt_ink(void) {
-	lv_color_t s = alt_surface();
-	return luma_of(s.red, s.green, s.blue) > 140 ? lv_color_hex(0x1A1A1A) : lv_color_white();
-}
+// The accent the transport, the progress bar and the waveform wear, moved as
+// far from the page as seeing it takes.
+static lv_color_t chrome_accent(void) { return theme_readable(accent_raw(), chrome_page(), THEME_READ_ICON); }
+
+// The line being sung is read, not just seen.
+static lv_color_t lyrics_accent(void) { return theme_readable(accent_raw(), lyrics_page(), THEME_READ_TEXT); }
+
+// The controls that are there but off: an empty star, repeat with nothing to
+// repeat, the ellipsis.
+static lv_color_t chrome_quiet(void) { return theme_readable(lv_color_make(130, 130, 130), chrome_page(), THEME_READ_ICON); }
 
 static void lyrics_repaint_lit(void);
 
@@ -1180,7 +1111,6 @@ static void paint_transport_tint(void) {
 		update_repeat_button();
 	}
 	update_speed_button();
-	// The progress bar, which Waveform hides under the shape of the track.
 	if (progress_slider) {
 		lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
 		lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
@@ -1188,65 +1118,19 @@ static void paint_transport_tint(void) {
 	lyrics_repaint_lit(); // the sung line wears it too
 }
 
-// Hides the artist's pill when there is no artist. An empty pill is a blank
-// lozenge sitting on the sleeve for no reason, and a stream between titles has
-// no artist for seconds at a time.
-static void alt_pills_sync(void) {
-	if (!alt_artist_pill || !song_artist_label) {
-		return;
+// Puts the accent of the moment, and the colours that go with or without artwork
+// behind them, on everything that wears them.
+static void paint_tint(void) {
+	if (!studio_box) {
+		return; // still being built
 	}
-	const char *artist = lv_label_get_text(song_artist_label);
-	if (artist && artist[0]) {
-		lv_obj_set_hidden(alt_artist_pill, false);
-	} else {
-		lv_obj_set_hidden(alt_artist_pill, true);
+	set_over_cover(chrome_over_cover);
+	update_fav_button(); // which owns the star's colour
+	if (more_btn_icon) {
+		lv_obj_set_style_image_recolor(more_btn_icon, chrome_quiet(), 0);
 	}
-}
-
-// Puts the sleeve's colour on everything the alternative layout tints -- and,
-// in the standard layout, takes it off again. That second half is the point:
-// these are local style properties on widgets the two arrangements share, so
-// leaving them behind painted the standard page in the last sleeve's ink.
-static void paint_alt_tint(void) {
-	if (!alt_title_pill) {
-		return;
-	}
-
-	if (!layout_alt_now) {
-		if (song_artist_label) {
-			lv_obj_remove_local_style_prop(song_artist_label, LV_STYLE_TEXT_OPA, 0);
-		}
-		// And the title and the artist go back to being whatever the page they
-		// are on says they are. Asked of the one function that knows -- the
-		// colour depends on whether there is artwork behind them, not on the
-		// theme alone, and a second copy of that rule here would be a second
-		// place for it to go out of date.
-		set_over_cover(chrome_over_cover);
-		update_fav_button(); // which owns the star's colour in both arrangements
-		paint_transport_tint();
-		wave_drawn = -1;
-		return;
-	}
-
-	lv_color_t surface = alt_surface();
-	lv_color_t ink = alt_ink();
-
-	lv_obj_set_style_bg_color(alt_title_pill, surface, 0);
-	lv_obj_set_style_bg_color(alt_artist_pill, surface, 0);
-	lv_obj_set_style_bg_color(alt_fav_circle, surface, 0);
-
-	if (song_title_label) {
-		lv_obj_set_style_text_color(song_title_label, ink, 0);
-	}
-	if (song_artist_label) {
-		lv_obj_set_style_text_color(song_artist_label, ink, 0);
-		lv_obj_set_style_text_opa(song_artist_label, LV_OPA_80, 0);
-	}
-	update_fav_button();
-	alt_pills_sync();
 	paint_transport_tint();
-
-	wave_drawn = -1; // the bars are the old colour
+	pulse_sync(); // the waveform, which may be standing still
 }
 
 // Whether what is playing is an ordinary file on the card.
@@ -1283,89 +1167,31 @@ static bool playing_local_file(const device_state_t *state) {
 		   !dlna_owns_playback();
 }
 
-// Puts the progress slider over the waveform, or back where it belongs.
-//
-// The slider is the only thing on the page that knows how to turn a finger into
-// a seek -- the waveform is a picture and nothing more -- so the alternative
-// layout must not hide it. It moves inside the waveform's box instead,
-// stretched over the whole of it so that a press anywhere on the bars is a
-// press on the slider, with every part of it drawn as nothing. What is seen is
-// the waveform; what is dragged is the slider.
-// Leaves the shape of the track, where the panel above it overlaps it, to the
-// slider laid over it.
-static void cover_panel_hit_test_cb(lv_event_t *e) {
-	lv_hit_test_info_t *info = lv_event_get_hit_test_info(e);
-	if (!info || !wave_box || lv_obj_is_hidden(wave_box)) {
-		return;
-	}
-	lv_area_t wave;
-	lv_obj_get_coords(wave_box, &wave);
-	const lv_point_t *p = info->point;
-	if (p->x >= wave.x1 && p->x <= wave.x2 && p->y >= wave.y1 && p->y <= wave.y2) {
-		info->res = false;
-	}
-}
-
-static void slider_over_waveform(bool over) {
-	if (!progress_slider) {
-		return;
-	}
-
-	if (over && wave_box) {
-		lv_obj_set_parent(progress_slider, wave_box);
-		lv_obj_set_size(progress_slider, lv_pct(100), WAVE_HEIGHT);
-		lv_obj_align(progress_slider, LV_ALIGN_CENTER, 0, 0);
-		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_TRANSP, LV_PART_MAIN);
-		lv_obj_set_style_bg_opa(progress_slider, LV_OPA_TRANSP, LV_PART_INDICATOR);
-		lv_obj_set_style_opa(progress_slider, LV_OPA_TRANSP, LV_PART_KNOB);
-		lv_obj_move_foreground(progress_slider); // over the canvas, which takes no presses anyway
-		return;
-	}
-
-	if (lv_obj_get_parent(progress_slider) == wave_box) {
-		lv_obj_set_parent(progress_slider, player_menu);
-		lv_obj_move_to_index(progress_slider, lv_obj_get_index(wave_box) + 1);
-	}
-	lv_obj_set_size(progress_slider, lv_pct(100), PROGRESS_TRACK_HEIGHT);
-	lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_BG_OPA, LV_PART_MAIN);
-	lv_obj_set_style_bg_opa(progress_slider, LV_OPA_30, LV_PART_MAIN);
-	lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_BG_OPA, LV_PART_INDICATOR);
-	lv_obj_remove_local_style_prop(progress_slider, LV_STYLE_OPA, LV_PART_KNOB);
-}
-
 // ---------------------------------------------------------------------------
-// Studio: the sleeve in the middle, the blurred artwork behind the whole screen
+// The Waveform arrangement: the moving shape over the blurred artwork behind
+// the whole screen, the names and the format line at the foot of the panel.
 //
-// Nothing here is drawn by hand. The sleeve is the picture the page already
-// decoded, shown at the size this arrangement wants, and the background is the
-// blurred copy the page already makes for behind the controls, asked for at the
-// size of the whole screen instead. What this section owns is where they go and
-// when.
+// The shape is pulse.c's, and the background is the blurred copy the page
+// already makes for behind the controls, asked for at the size of the whole
+// screen instead. What this section owns is where they go and when.
 // ---------------------------------------------------------------------------
 
 #define STUDIO_MARGIN 14	  // what the sleeve keeps to the side edges
-#define STUDIO_HEAD_H 78	  // the title, the artist and the ellipsis
-#define STUDIO_COVER_GAP 24	  // between the head and the top of the sleeve
-#define STUDIO_BADGE_GAP 6	  // between the head and the source mark under the ellipsis
-#define STUDIO_QUALITY_GAP 10 // between the sleeve and the line under it
+#define STUDIO_BADGE_TOP 45	  // from the middle of the chevron down to the source mark
 #define STUDIO_QUALITY_H 30
-#define STUDIO_BOTTOM 10 // under that line, before the controls begin
-#define STUDIO_COVER_MAX_PCT 83
+#define STUDIO_NAMES_H 74	  // the title and the artist
+#define STUDIO_WAVE_GAP 8	  // between the shape and the names
+#define STUDIO_WAVE_TOP 22	  // from the middle of the chevron down to the shape
 
 static lv_obj_t *studio_bg;		  // the blurred sleeve, the size of the screen
-static lv_obj_t *studio_box;	  // what everything else is laid out on
-static lv_obj_t *studio_head;	  // title and artist across the top
+static lv_obj_t *studio_head;	  // title and artist under the shape
 static lv_obj_t *studio_text_col; // the two of them, stacked and centred
-static lv_obj_t *studio_cover;
-static lv_obj_t *studio_empty;		  // the square shown where a track has no artwork
-static lv_obj_t *studio_empty_icon;
 static lv_obj_t *studio_quality;	  // the icon and the format line under the sleeve
 static lv_obj_t *studio_quality_icon;
 static bool studio_up;
 static int studio_box_w, studio_box_h; // the panel this arrangement is laid out on
 static int menu_pad_ver = PLAYER_MENU_PAD_VER; // the controls block's spacing, see PLAYER_MENU_REF_HEIGHT
 static int menu_gap = PLAYER_MENU_GAP;
-static int studio_cover_size;
 
 // ---------------------------------------------------------------------------
 // Lyrics
@@ -1374,10 +1200,10 @@ static int studio_cover_size;
 // drawing the artwork from right to left pulls the words in as the sleeve
 // goes out, and drawing them back from left to right brings the sleeve back.
 // The bar and the buttons stay exactly where they are. Everything else turns
-// into Studio's look as the words come in: the blurred sleeve behind the whole
+// into Waveform's look as the words come in: the blurred sleeve behind the whole
 // screen, and the title and artist at the top. That blur is made in the
 // background as soon as the artwork arrives, so it is there before the first
-// swipe; Studio already has it, and there the words only take the sleeve's
+// swipe; Waveform already has it, and there the words only take the sleeve's
 // place.
 //
 // Timed lyrics follow the music, the line being sung lit in the accent colour
@@ -1394,13 +1220,11 @@ static int studio_cover_size;
 
 #define LYRICS_FADE_PX 56
 
-// R1 fork 1.5.6-beta1: where the names go in Cards and with the moving bars:
-// under the sleeve, with the format line under them, at the foot of the panel.
-#define DECK_HEAD_H 74
-#define DECK_STAGE_REF 490 // the height the two pages were drawn for
-static int deck_head_top(void) { return studio_box_h - DECK_HEAD_H - 30; }
+static int studio_names_top(void) { return studio_box_h - STUDIO_NAMES_H - STUDIO_QUALITY_H; }
 #define LYRICS_LINE_GAP 16
-#define LYRICS_DIM_OPA LV_OPA_40
+// The lines not being sung, over the ink of the page. More of it on a light
+// page, where dark type fades into the paper sooner (R1 fork 1.5.7: was 40).
+#define LYRICS_DIM_OPA (theme()->dark ? LV_OPA_60 : 191)
 #define LYRICS_USER_HOLD_MS 4000
 #define LYRICS_STEP_MS 320 // one line moving up into the middle
 #define LYRICS_SLIDE_MS 220
@@ -1416,10 +1240,6 @@ static bool lyrics_wanted;  // pulled in by a swipe
 static bool lyrics_allowed; // wanted, and a file on the card playing
 static bool lyrics_now;		// on screen: allowed, and the file has words
 static lv_obj_t *lyrics_pane; // the page: the column and the note
-static lv_obj_t *lyrics_head; // the title and artist at the top while the words are up
-static lv_obj_t *lyrics_head_col;
-static lv_obj_t *lyrics_head_title;
-static lv_obj_t *lyrics_head_artist;
 static cover_image_t lyrics_screen_pic; // the blurred sleeve at the shape of the screen
 static unsigned lyrics_bg_generation;
 static int32_t lyrics_progress; // 0 the sleeve, LYRICS_FULL the words
@@ -1662,7 +1482,7 @@ static void lyrics_paint_line(int index, bool lit) {
 	lv_obj_t *label = lv_obj_get_child(lyrics_view, index);
 	// Unlit, the line wears the column's colour (see lyrics_look()).
 	if (lit) {
-		lv_obj_set_style_text_color(label, chrome_accent(), 0);
+		lv_obj_set_style_text_color(label, lyrics_accent(), 0);
 	} else {
 		lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_COLOR, 0);
 	}
@@ -1723,7 +1543,7 @@ static void lyrics_scroll_cb(lv_event_t *e) {
 	}
 }
 
-// The blurred sleeve the words sit on: Studio's own, or the one made for the
+// The blurred sleeve the words sit on: Waveform's own, or the one made for the
 // other two arrangements. NULL while there is none.
 static const lv_image_dsc_t *lyrics_backdrop(void) {
 	if (layout_studio_now) {
@@ -1732,16 +1552,14 @@ static const lv_image_dsc_t *lyrics_backdrop(void) {
 	return lyrics_screen_pic.pixels ? &lyrics_screen_pic.dsc : NULL;
 }
 
-// Keeps the title and artist at the top saying what the row below says.
-static void lyrics_head_sync(void) {
-	if (!lyrics_head || !song_title_label || !song_artist_label) {
-		return;
+static lv_color_t lyrics_page(void) {
+	if (!lyrics_backdrop()) {
+		return theme()->screen_bg;
 	}
-	scrolltext_set(lyrics_head_title, lv_label_get_text(song_title_label));
-	scrolltext_set(lyrics_head_artist, lv_label_get_text(song_artist_label));
+	return layout_studio_now ? backdrop_hardest : lyrics_hardest;
 }
 
-// Studio's look for the arrangements that are not Studio: its blurred
+// Waveform's look for the arrangements that are not Waveform: its blurred
 // sleeve behind the whole screen, and the surfaces that would cover it --
 // the sleeve's panel and the controls' own blurred block -- made clear. Put on
 // in one step when the words start to come in, not faded with the finger: a
@@ -1753,7 +1571,7 @@ static bool lyrics_look_on;
 
 static void lyrics_look(bool on) {
 	if (layout_studio_now) {
-		on = false; // Studio is the look already
+		on = false; // Waveform is the look already
 	}
 	const lv_image_dsc_t *backdrop = lyrics_backdrop();
 	if (on && !backdrop) {
@@ -1778,8 +1596,7 @@ static void lyrics_look(bool on) {
 	lv_color_t ink = lyrics_backdrop() ? over_ink() : theme()->text_primary;
 	lv_obj_set_style_text_color(lyrics_view, ink, 0);
 	lv_obj_set_style_text_color(lyrics_note, ink, 0);
-	lv_obj_set_style_text_color(lyrics_head_title, ink, 0);
-	lv_obj_set_style_text_color(lyrics_head_artist, lyrics_backdrop() ? over_dim() : theme()->text_secondary, 0);
+	lyrics_repaint_lit(); // against the page it is on now
 }
 
 // What travels with the sleeve: it goes out to the left as the words come in.
@@ -1794,49 +1611,12 @@ static void lyrics_shift(lv_obj_t *obj, int32_t x) {
 	}
 }
 
-// The star of the arrangement with the shape of the track, which lives in a
-// disc on the sleeve: while the words are up it moves to the head, at the
-// right of the names, and back into its disc when they go.
-static bool lyrics_star_up;
-
-static void lyrics_star_to_head(bool up) {
-	if (up == lyrics_star_up || !fav_btn_obj || !alt_fav_circle) {
-		return;
-	}
-	lyrics_star_up = up;
-	if (up) {
-		lv_obj_set_parent(fav_btn_obj, lyrics_head);
-		lv_obj_align(fav_btn_obj, LV_ALIGN_RIGHT_MID, 0, 0);
-	} else {
-		lv_obj_set_parent(fav_btn_obj, alt_fav_circle);
-		lv_obj_center(fav_btn_obj);
-	}
-}
-
 // The button at the top right while the words are all the way in: it looks them
 // up on LRCLIB again, to pick others in their place. Beside the star or the
 // ellipsis where an arrangement keeps one up there, in the corner otherwise.
 #define LYRICS_FIND_BTN 56
 static lv_obj_t *lyrics_find_btn;
 static lv_obj_t *lyrics_find_icon;
-static lv_obj_t *lyrics_find_narrowed; // the names' column, made room in
-
-// The names at the top give up the button's width on both sides, so a long
-// title stays centred and stops short of it.
-static void lyrics_find_make_room(lv_obj_t *col) {
-	if (col == lyrics_find_narrowed) {
-		return;
-	}
-	if (lyrics_find_narrowed) {
-		int32_t w = lv_obj_get_style_width(lyrics_find_narrowed, 0);
-		lv_obj_set_width(lyrics_find_narrowed, w + 2 * LYRICS_FIND_BTN);
-	}
-	if (col) {
-		int32_t w = lv_obj_get_style_width(col, 0);
-		lv_obj_set_width(col, w - 2 * LYRICS_FIND_BTN);
-	}
-	lyrics_find_narrowed = col;
-}
 
 static void lyrics_find_sync(bool full) {
 	if (!lyrics_find_btn) {
@@ -1845,18 +1625,14 @@ static void lyrics_find_sync(bool full) {
 	bool show = full && lyrics_now;
 	if (!show) {
 		lv_obj_set_hidden(lyrics_find_btn, true);
-		lyrics_find_make_room(NULL);
 		return;
 	}
 	int width = layout_studio_now ? studio_box_w : cover_box_w;
 	int beside = 0;
 	if (layout_studio_now && more_btn_obj) {
 		beside = lv_obj_get_width(more_btn_obj);
-	} else if (layout_alt_now && fav_btn_obj) {
-		beside = lv_obj_get_width(fav_btn_obj);
 	}
 	lv_obj_set_pos(lyrics_find_btn, width - STUDIO_MARGIN - beside - LYRICS_FIND_BTN, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
-	lyrics_find_make_room(layout_deck_now ? NULL : layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
 	// The ink of the names beside it: white over the blurred sleeve, the
 	// theme's own over the page's background.
 	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? over_ink() : theme()->text_primary, 0);
@@ -1897,35 +1673,13 @@ static void lyrics_progress_apply(int32_t progress) {
 
 	int32_t away = -(int32_t)cover_box_w * progress / LYRICS_FULL;
 	if (layout_studio_now) {
-		lyrics_shift(studio_cover, away);
-		lyrics_shift(studio_empty, away);
 		lyrics_shift(studio_quality, away);
-		lyrics_shift(deck_object(), away);
 		lyrics_shift(pulse_object(), away);
 		return;
 	}
 	lyrics_shift(cover_img, away);
 	lyrics_shift(cover_placeholder_icon, away);
-	if (!layout_alt_now) {
-		return; // the names stay in their row below the sleeve
-	}
-
-	// With the shape of the track the names are pills on the sleeve, so they
-	// go with it, and come up at the top once the words are in.
-	lyrics_shift(alt_text_col, away);
-	lyrics_shift(alt_fav_circle, away);
-	bool full = progress == LYRICS_FULL;
-	lyrics_star_to_head(full);
-	if (full) {
-		lyrics_head_sync();
-		lv_obj_set_hidden(lyrics_head, false);
-		lv_obj_move_foreground(lyrics_head);
-		if (lyrics_find_btn && !lv_obj_is_hidden(lyrics_find_btn)) {
-			lv_obj_move_foreground(lyrics_find_btn);
-		}
-	} else {
-		lv_obj_set_hidden(lyrics_head, true);
-	}
+	// The names stay in their row below the sleeve.
 }
 
 // While the page moves, the fade at its edges is left off: it is drawn by
@@ -1966,39 +1720,22 @@ static void lyrics_slide_to(int32_t progress) {
 	lv_anim_start(&a);
 }
 
-// The head's place: Studio's, between the chevron and the right edge.
-static int lyrics_head_top(void) {
-	int head_top = back_btn_centre_y() - STUDIO_HEAD_H / 2;
-	return head_top < 2 ? 2 : head_top;
-}
-
-// Where the page goes in the arrangement on show: in Studio from under the
-// head to above the controls, over the sleeve; with the shape of the track
-// from under the head that takes the names; in the standard arrangement from
-// under the chevron. Outside Studio the page covers the whole square.
+// Where the page goes in the arrangement on show, from under the chevron: with
+// the waveform down to the names, over the shape; in the standard one over the
+// whole square of the sleeve.
 static void lyrics_layout(void) {
 	if (!lyrics_pane) {
 		return;
 	}
-	int head_bottom = lyrics_head_top() + STUDIO_HEAD_H + STUDIO_BADGE_GAP;
-	int top = layout_alt_now || layout_studio_now ? head_bottom : back_btn_centre_y() + 28;
+	int top = back_btn_centre_y() + 28;
 	int pane_y = 0;
 	int x = 0, w = cover_box_w, h = cover_box_h - top;
 	if (layout_studio_now) {
+		top = back_btn_centre_y() + 34;
 		pane_y = top;
-		int bottom = studio_box_h - STUDIO_BOTTOM;
-		if (layout_wave_now && wave_canvas) {
-			bottom -= WAVE_HEIGHT - PROGRESS_TRACK_HEIGHT;
-		}
-		if (layout_deck_now) {
-			// The names are under the words here, and the top is free.
-			top = back_btn_centre_y() + 34;
-			pane_y = top;
-			bottom = deck_head_top();
-		}
 		x = STUDIO_MARGIN;
 		w = studio_box_w - 2 * STUDIO_MARGIN;
-		h = bottom - top;
+		h = studio_names_top() - top;
 	}
 	lyrics_pane_x = x;
 	int view_x = layout_studio_now ? 0 : STUDIO_MARGIN;
@@ -2008,12 +1745,6 @@ static void lyrics_layout(void) {
 	// Into the new arrangement with the styles of the old one handed back.
 	lv_anim_delete(lyrics_pane, lyrics_progress_exec);
 	lyrics_progress_apply(0);
-	// apply_layout() has just put the star where this arrangement keeps it,
-	// and the head belongs to the one before.
-	lyrics_star_up = false;
-	if (lyrics_head) {
-		lv_obj_set_hidden(lyrics_head, true);
-	}
 
 	lv_obj_set_y(lyrics_pane, pane_y);
 	lv_obj_set_size(lyrics_pane, w, h + view_y);
@@ -2025,10 +1756,6 @@ static void lyrics_layout(void) {
 	lv_obj_set_size(lyrics_note, view_w, LV_SIZE_CONTENT);
 	lv_obj_set_pos(lyrics_note, view_x, view_y + h / 2 - 20);
 
-	if (lyrics_head) {
-		lv_obj_set_pos(lyrics_head, STUDIO_MARGIN, lyrics_head_top());
-		lv_obj_set_size(lyrics_head, cover_box_w - 2 * STUDIO_MARGIN, STUDIO_HEAD_H);
-	}
 	lyrics_progress_apply(lyrics_now ? LYRICS_FULL : 0);
 }
 
@@ -2509,6 +2236,30 @@ static void lyrics_find_cb(lv_event_t *e) {
 // out (on the words, left to right). `opening` is the user data. Sideways
 // only: a movement that reads as vertical is the column being scrolled, and
 // a swipe the other way on the sleeve is the player being put away.
+// The same sleeve answers three ways: left for the words, right to put the
+// player away, up for Cover Flow. Not while the words are up, where up and down
+// scroll them, nor once the finger has become one of the other two.
+static bool coverflow_may_open(void) {
+	return sheet_open && !lyrics_now && lyrics_progress == 0 && !player_sheet_drag_active() && !quickpanel_is_open();
+}
+
+// Cover Flow has the clock and the battery at its top, and the player hides
+// them: they come up with it and go when it goes.
+static void coverflow_shown(bool up) {
+	static bool raised;
+	if (up && sheet_open && topbar_is_hidden()) {
+		raised = true;
+		topbar_set_hidden(false);
+	} else if (!up && raised) {
+		raised = false;
+		if (sheet_open && !bar_always) {
+			topbar_set_hidden(true);
+		}
+	}
+	topbar_tint_hold(up);
+	pulse_sync();
+}
+
 static bool lyrics_swiped; // the release that ends a swipe is not a tap on a line
 
 static void lyrics_swiped_clear_cb(void *unused) {
@@ -2545,8 +2296,8 @@ static void lyrics_drag_cb(lv_event_t *e) {
 
 	if (code == LV_EVENT_PRESSING) {
 		if (!engaged) {
-			if (lv_indev_get_scroll_obj(indev)) {
-				tracking = false; // the column is being scrolled
+			if (lv_indev_get_scroll_obj(indev) || coverflow_drag_active()) {
+				tracking = false; // the column is being scrolled, or the sheet pulled up
 				return;
 			}
 			if (LV_ABS(dy) >= LYRICS_DRAG_PX && LV_ABS(dy) > LV_ABS(dx)) {
@@ -2658,44 +2409,8 @@ static void lyrics_build(void) {
 	lv_label_set_long_mode(lyrics_note, LV_LABEL_LONG_WRAP);
 	lv_obj_set_style_text_align(lyrics_note, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_font(lyrics_note, &font_ui_24, 0);
-	lv_obj_set_style_text_color(lyrics_note, lv_color_white(), 0);
-	lv_obj_set_style_text_opa(lyrics_note, LV_OPA_70, 0);
+	lv_obj_set_style_text_color(lyrics_note, theme()->text_primary, 0);
 	lv_obj_set_hidden(lyrics_note, true);
-
-	// The title and artist at the top, Studio's head, over the whole screen and
-	// above the sleeve. Copies of the two in the row below, which keeps its
-	// place so the controls do not move.
-	lyrics_head = lv_obj_create(player_screen);
-	lv_obj_remove_style_all(lyrics_head);
-	lv_obj_set_ignore_layout(lyrics_head, true);
-	lv_obj_set_scrollable(lyrics_head, false);
-	lv_obj_set_clickable(lyrics_head, false);
-	lv_obj_set_hidden(lyrics_head, true);
-
-	lv_obj_t *col = lv_obj_create(lyrics_head);
-	lyrics_head_col = col;
-	lv_obj_remove_style_all(col);
-	lv_obj_set_size(col, cover_box_w - 2 * STUDIO_MARGIN - 2 * 68, LV_SIZE_CONTENT);
-	lv_obj_align(col, LV_ALIGN_CENTER, 0, 0);
-	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(col, 4, 0);
-	lv_obj_set_scrollable(col, false);
-	lv_obj_set_clickable(col, false);
-
-	lyrics_head_title = lv_label_create(col);
-	lv_obj_set_width(lyrics_head_title, lv_pct(100));
-	lv_obj_set_style_text_align(lyrics_head_title, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_text_font(lyrics_head_title, lv_obj_get_style_text_font(song_title_label, 0), 0);
-	lv_obj_set_style_text_color(lyrics_head_title, lv_color_white(), 0);
-	scrolltext_apply(lyrics_head_title);
-
-	lyrics_head_artist = lv_label_create(col);
-	lv_obj_set_width(lyrics_head_artist, lv_pct(100));
-	lv_obj_set_style_text_align(lyrics_head_artist, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_set_style_text_font(lyrics_head_artist, lv_obj_get_style_text_font(song_artist_label, 0), 0);
-	lv_obj_set_style_text_color(lyrics_head_artist, lv_color_make(200, 200, 200), 0);
-	scrolltext_apply(lyrics_head_artist);
 
 	lyrics_find_btn = lv_btn_create(player_screen);
 	lv_obj_set_ignore_layout(lyrics_find_btn, true);
@@ -2712,6 +2427,10 @@ static void lyrics_build(void) {
 	lv_obj_set_style_image_recolor_opa(lyrics_find_icon, LV_OPA_COVER, 0);
 	lv_obj_center(lyrics_find_icon);
 
+	// Upwards from the middle of the page: Cover Flow.
+	coverflow_attach_pull(cover_panel, coverflow_may_open);
+	coverflow_set_shown_cb(coverflow_shown);
+
 	// The sleeve is where the page is pulled in from.
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESSED, (void *)(uintptr_t) true);
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESSING, (void *)(uintptr_t) true);
@@ -2719,7 +2438,7 @@ static void lyrics_build(void) {
 	lv_obj_add_event_cb(cover_panel, lyrics_drag_cb, LV_EVENT_PRESS_LOST, (void *)(uintptr_t) true);
 }
 
-// Studio's background for the other two arrangements -- the sleeve blurred at
+// Waveform's background for the other two arrangements -- the sleeve blurred at
 // the shape of the screen, the right way up -- made off the interface thread
 // from a copy of the sleeve on screen: a few hundred milliseconds of this
 // processor, and it has to be ready before the words are first pulled in.
@@ -2736,6 +2455,7 @@ static void lyrics_bg_arrived(void *user) {
 		cover_free(&lyrics_screen_pic);
 		lyrics_screen_pic = job->out;
 		lyrics_screen_pic.dsc.data = lyrics_screen_pic.pixels; // struct moved, buffer didn't
+		lyrics_hardest = cover_backdrop_hardest(&lyrics_screen_pic.dsc, NULL);
 		if (lyrics_progress > 0) {
 			lyrics_look(true);
 		}
@@ -2756,7 +2476,7 @@ static void *lyrics_bg_worker(void *arg) {
 	return NULL;
 }
 
-// Drops the blur that belongs to the sleeve going away, and Studio's look
+// Drops the blur that belongs to the sleeve going away, and Waveform's look
 // with it while the words are up.
 static void lyrics_bg_forget(void) {
 	lyrics_bg_generation++;
@@ -2769,7 +2489,7 @@ static void lyrics_bg_forget(void) {
 	cover_free(&lyrics_screen_pic);
 }
 
-// Starts the blur of the sleeve just put up. Not in Studio, which has its own
+// Starts the blur of the sleeve just put up. Not in Waveform, which has its own
 // blurred copy behind the whole screen already.
 static void lyrics_bg_prepare(void) {
 	if (layout_studio_now || !current_cover.pixels) {
@@ -2833,55 +2553,6 @@ static const lv_image_dsc_t *studio_quality_mark(const device_state_t *state) {
 	return NULL;
 }
 
-// The top of the sleeve, and how large it is.
-//
-// The sleeve is as large as the narrower of the two constraints allows: the
-// width left between the margins, and the height left between the head and the
-// line under it, which on this panel is what decides.
-//
-// Worked out from the numbers rather than from the widgets, so it can be asked
-// before the panel has been laid out -- which is where the artwork is ordered
-// at the size this arrangement will draw it.
-static int studio_cover_geometry(int *top_out) {
-	if (layout_deck_now) {
-		// Everything in proportion to the room between the top of the screen, or
-		// the status bar where it stays up, and the names.
-		int from = bar_always ? bar_height : 0;
-		int room = deck_head_top() - from;
-		if (room > DECK_STAGE_REF) {
-			from += (room - DECK_STAGE_REF) / 2;
-			room = DECK_STAGE_REF;
-		}
-		bool cards = layout_deck_now == PLAYER_LAYOUT_CARDS;
-		if (top_out) {
-			*top_out = from + (cards ? DECK_TOP_REF : PULSE_COVER_TOP) * room / DECK_STAGE_REF;
-		}
-		int side = ((cards ? DECK_FRONT_REF : PULSE_COVER) * room / DECK_STAGE_REF) & ~1;
-		return side < 64 ? 64 : side;
-	}
-	int head_top = back_btn_centre_y() - STUDIO_HEAD_H / 2;
-	if (head_top < 2) {
-		head_top = 2;
-	}
-
-	int top = head_top + STUDIO_HEAD_H + STUDIO_COVER_GAP;
-	// Never wider than STUDIO_COVER_MAX_PCT of the panel: where the height
-	// allows the full width (the R1), a sleeve from edge to edge crowds the
-	// title above it and reads as the standard arrangement.
-	int size = studio_box_w * STUDIO_COVER_MAX_PCT / 100;
-	int room = studio_box_h - top - STUDIO_QUALITY_GAP - STUDIO_QUALITY_H - STUDIO_BOTTOM;
-	if (size > room) {
-		size = room;
-	}
-	if (size < 64) {
-		size = 64;
-	}
-	if (top_out) {
-		*top_out = top + (room - size) / 2;
-	}
-	return size;
-}
-
 // The four marks that say where a track comes from -- Qobuz, Tidal, podcast,
 // and the red one for a live stream -- share the top right corner of the
 // artwork, which in this arrangement is where the ellipsis went. They move
@@ -2907,115 +2578,40 @@ static void studio_place(void) {
 	if (!studio_box) {
 		return;
 	}
-
-	int screen_w = studio_box_w;
-	int head_top = back_btn_centre_y() - STUDIO_HEAD_H / 2;
-	if (head_top < 2) {
-		head_top = 2;
+	int names = studio_names_top();
+	int middle = back_btn_centre_y();
+	lv_obj_set_pos(studio_head, STUDIO_MARGIN, names);
+	lv_obj_set_size(studio_head, studio_box_w - 2 * STUDIO_MARGIN, STUDIO_NAMES_H);
+	lv_obj_set_width(studio_text_col, studio_box_w - 4 * STUDIO_MARGIN);
+	if (more_btn_obj) {
+		lv_obj_align(more_btn_obj, LV_ALIGN_TOP_RIGHT, -STUDIO_MARGIN, middle - 28);
 	}
 
-	int cover_y = 0;
-	int size = studio_cover_geometry(&cover_y);
-	studio_cover_size = size;
+	// The whole room between the top row and the names, the shape in its middle
+	// where there is more of it than it can use.
+	int top = middle + STUDIO_WAVE_TOP;
+	int room = names - STUDIO_WAVE_GAP - top;
+	int tall = LV_MIN(room, PULSE_H_MAX);
+	pulse_place((studio_box_w - PULSE_W) / 2, top + (room - tall) / 2, tall);
 
-	int cover_x = (screen_w - size) / 2;
+	studio_badges_move(NULL, middle + STUDIO_BADGE_TOP);
 
-	lyrics_find_make_room(NULL); // it changes the width of the names' column
-	bool cards = layout_deck_now == PLAYER_LAYOUT_CARDS;
-	bool bars = layout_deck_now == PLAYER_LAYOUT_PULSE;
-	if (layout_deck_now) {
-		lv_obj_set_pos(studio_head, STUDIO_MARGIN, deck_head_top());
-		lv_obj_set_size(studio_head, screen_w - 2 * STUDIO_MARGIN, DECK_HEAD_H);
-		lv_obj_set_width(studio_text_col, screen_w - 4 * STUDIO_MARGIN);
-		if (more_btn_obj) {
-			lv_obj_align(more_btn_obj, LV_ALIGN_TOP_RIGHT, -STUDIO_MARGIN, back_btn_centre_y() - 28);
-		}
-	} else {
-		lv_obj_set_pos(studio_head, STUDIO_MARGIN, head_top);
-		lv_obj_set_size(studio_head, screen_w - 2 * STUDIO_MARGIN, STUDIO_HEAD_H);
-		lv_obj_set_width(studio_text_col, screen_w - 2 * STUDIO_MARGIN - 2 * 68);
-	}
-	if (cards) {
-		deck_place(screen_w, deck_head_top(), size, cover_y);
-	}
-	if (bars) {
-		int below = cover_y + size;
-		pulse_place((screen_w - PULSE_W) / 2, below + (deck_head_top() - below - PULSE_H) / 2);
-	}
-	// A soft shadow lifts the sleeve off the page above the bars.
-	lv_obj_set_style_shadow_width(studio_cover, bars ? 24 : 0, 0);
-	lv_obj_set_style_shadow_opa(studio_cover, LV_OPA_30, 0);
-	lv_obj_set_style_shadow_color(studio_cover, lv_color_black(), 0);
-	lv_obj_set_style_shadow_offset_y(studio_cover, bars ? 6 : 0, 0);
-
-	studio_badges_move(NULL, head_top + STUDIO_HEAD_H + STUDIO_BADGE_GAP);
-
-	lv_obj_set_size(studio_cover, size, size);
-	lv_obj_set_pos(studio_cover, cover_x, cover_y);
-
-	// The same square, so a track with no artwork keeps the arrangement rather
-	// than leaving a bare screen.
-	lv_obj_set_size(studio_empty, size, size);
-	lv_obj_set_pos(studio_empty, cover_x, cover_y);
-
-	if (layout_deck_now) {
-		lv_obj_set_size(studio_quality, screen_w, STUDIO_QUALITY_H);
-		lv_obj_set_pos(studio_quality, 0, deck_head_top() + DECK_HEAD_H);
-	} else {
-		lv_obj_set_size(studio_quality, size, STUDIO_QUALITY_H);
-		lv_obj_set_pos(studio_quality, cover_x, cover_y + size + STUDIO_QUALITY_GAP);
-	}
+	lv_obj_set_size(studio_quality, studio_box_w, STUDIO_QUALITY_H);
+	lv_obj_set_pos(studio_quality, 0, names + STUDIO_NAMES_H);
 
 	lyrics_layout();
 }
 
-// Points the sleeve and the background at the pictures the page already holds.
+// Points the background at the picture the page already holds.
 static void studio_refresh_cover(void) {
-	if (!studio_cover) {
+	if (!studio_bg) {
 		return;
 	}
-	bool have = current_cover.pixels != NULL;
-	lv_image_set_src(studio_cover, have ? &current_cover.dsc : NULL);
-	if (have) {
-		lv_obj_set_hidden(studio_cover, false);
-	} else {
-		lv_obj_set_hidden(studio_cover, true);
-	}
-
-	// One of the two squares is always up. Without this a track with no artwork
-	// left the arrangement with nothing in it at all: no sleeve, no blurred
-	// background behind it, and the page's own colour across the whole screen.
-	if (studio_empty) {
-		if (have) {
-			lv_obj_set_hidden(studio_empty, true);
-		} else {
-			lv_obj_set_hidden(studio_empty, false);
-		}
-	}
-	if (studio_empty_icon) {
-		// The same mark the full-width cover panel stands in with: the note, the
-		// headphones for a book, the aerial for a station.
-		lv_image_set_src(studio_empty_icon, lv_image_get_src(cover_placeholder_icon));
-		lv_obj_set_style_image_recolor(studio_empty_icon, theme()->text_secondary, 0);
-	}
-
-	if (layout_deck_now == PLAYER_LAYOUT_CARDS) {
-		// The cards stand in the sleeve's place, artwork or not.
-		lv_obj_set_hidden(studio_cover, true);
-		lv_obj_set_hidden(studio_empty, true);
-	}
-
-	if (studio_bg && held_backdrop.pixels && !current_backdrop.pixels) {
+	if (held_backdrop.pixels && !current_backdrop.pixels) {
 		return; // the last one stays up until this song's is made
 	}
-	if (studio_bg) {
-		lv_image_set_src(studio_bg, current_backdrop.pixels ? &current_backdrop.dsc : NULL);
-		if (current_backdrop.pixels) {
-			lv_obj_set_hidden(studio_bg, false);
-		} else {
-			lv_obj_set_hidden(studio_bg, true);
-		}
-	}
+	lv_image_set_src(studio_bg, current_backdrop.pixels ? &current_backdrop.dsc : NULL);
+	lv_obj_set_hidden(studio_bg, !current_backdrop.pixels);
 }
 
 // In the standard arrangement the title is lowered until the middle of its
@@ -3023,7 +2619,7 @@ static void studio_refresh_cover(void) {
 // star, the format under it and the artist stay where the row puts them, and a
 // translation is not layout, so nothing else on the page moves either. The
 // middle of the capitals is read from the font, so it holds at either text
-// size. In the pills, in Studio, and beside no star (a book), the title is not
+// size. With the waveform, and beside no star (a book), the title is not
 // moved.
 static void align_title_with_star(void) {
 	if (!song_title_label) {
@@ -3065,19 +2661,15 @@ static void song_info_layout_cb(lv_event_t *e) {
 
 // Puts the ellipsis and the star back where every other arrangement keeps them,
 // and takes the panel down. Called before each arrangement is laid out, so the
-// two that know nothing about Studio find the page as they left it.
+// two that know nothing about Waveform find the page as they left it.
 static void studio_take_back(void) {
 	if (!studio_box) {
 		return;
 	}
-	deck_show(layout_deck_now == PLAYER_LAYOUT_CARDS);
-	pulse_show(layout_deck_now == PLAYER_LAYOUT_PULSE);
+	pulse_show(layout_studio_now);
 	lv_obj_set_hidden(studio_box, true);
 	if (studio_bg) {
 		lv_obj_set_hidden(studio_bg, true);
-	}
-	if (studio_empty) {
-		lv_obj_set_hidden(studio_empty, true);
 	}
 
 	// The surfaces this arrangement made transparent, and the light chrome that
@@ -3161,7 +2753,7 @@ static void studio_put(void) {
 	if (more_btn_obj && studio_head) {
 		// Under the names there is no room beside them: the corner, then
 		// (studio_place()).
-		lv_obj_set_parent(more_btn_obj, layout_deck_now ? studio_box : studio_head);
+		lv_obj_set_parent(more_btn_obj, studio_box);
 		lv_obj_set_ignore_layout(more_btn_obj, true);
 		lv_obj_align(more_btn_obj, LV_ALIGN_RIGHT_MID, 0, 0);
 	}
@@ -3211,112 +2803,41 @@ static void studio_put(void) {
 // star carries what it does when pressed, and copying either of them would be
 // copying behaviour.
 static void apply_layout(void) {
-	if (!alt_title_pill || !song_text_obj) {
+	if (!studio_box || !song_text_obj) {
 		return;
 	}
 
-	// Always first: the two arrangements below know nothing about Studio, so
-	// they have to find the ellipsis and the star where they left them.
+	// Always first: the standard arrangement knows nothing about the other, so
+	// it has to find the ellipsis and the star where it left them.
 	studio_take_back();
 
-	if (layout_alt_now) {
-		// A pill each, and not one pill with two lines in it: the title and the
-		// album's artist are two different things, a single box around both
-		// pads the shorter one out to the length of the longer, and each has to
-		// be able to scroll on its own.
-		//
-		// The labels are a percentage of their parent in the standard layout,
-		// and a percentage of a parent that is itself sized by its contents is
-		// nothing at all. Here they size themselves -- so each pill ends where
-		// its own text ends -- up to what is left of the sleeve once the star's
-		// disc and the margins are taken off.
-		int room = cover_box_w - 2 * ALT_PAD - ALT_FAV_SIZE - 2 * ALT_PILL_PAD_H - 24;
-		if (song_title_label) {
-			lv_obj_set_parent(song_title_label, alt_title_pill);
-			lv_obj_set_width(song_title_label, LV_SIZE_CONTENT);
-			lv_obj_set_style_max_width(song_title_label, room, 0);
-		}
-		if (song_artist_label) {
-			lv_obj_set_parent(song_artist_label, alt_artist_pill);
-			lv_obj_set_width(song_artist_label, LV_SIZE_CONTENT);
-			lv_obj_set_style_max_width(song_artist_label, room, 0);
-		}
+	if (song_title_label) {
+		lv_obj_set_parent(song_title_label, song_text_obj);
+		lv_obj_move_to_index(song_title_label, 0);
+		lv_obj_set_width(song_title_label, lv_pct(100));
+		lv_obj_set_style_max_width(song_title_label, LV_COORD_MAX, 0);
+	}
+	if (song_artist_label) {
+		lv_obj_set_parent(song_artist_label, song_text_obj);
+		lv_obj_move_to_index(song_artist_label, 1);
+		lv_obj_set_width(song_artist_label, lv_pct(100));
+		lv_obj_set_style_max_width(song_artist_label, LV_COORD_MAX, 0);
+	}
+	lv_obj_set_hidden(song_text_obj, false);
 
-		if (fav_btn_obj && alt_fav_circle) {
-			lv_obj_set_parent(fav_btn_obj, alt_fav_circle);
-			lv_obj_center(fav_btn_obj);
-		}
-		if (format_label) {
-			lv_obj_set_hidden(format_label, true); // the sleeve is not the place for a bitrate
-		}
-		if (song_side_obj) {
-			lv_obj_set_hidden(song_side_obj, true);
-		}
-		lv_obj_set_hidden(song_text_obj, true); // empty now, and it would still take a row
-
-		lv_obj_set_hidden(alt_text_col, false);
-		lv_obj_set_hidden(alt_fav_circle, false);
-		// Over the sleeve and not under it: both were built before the picture
-		// so that the picture would not have to be rebuilt around them.
-		lv_obj_move_foreground(alt_text_col);
-		lv_obj_move_foreground(alt_fav_circle);
-		if (wave_canvas) {
-			lv_obj_set_hidden(wave_box, false);
-			lv_obj_move_to_index(wave_box, lv_obj_get_index(progress_slider));
-			slider_over_waveform(true);
-		}
-	} else {
-		if (song_title_label) {
-			lv_obj_set_parent(song_title_label, song_text_obj);
-			lv_obj_move_to_index(song_title_label, 0);
-			lv_obj_set_width(song_title_label, lv_pct(100));
-			lv_obj_set_style_max_width(song_title_label, LV_COORD_MAX, 0);
-		}
-		if (song_artist_label) {
-			lv_obj_set_parent(song_artist_label, song_text_obj);
-			lv_obj_move_to_index(song_artist_label, 1);
-			lv_obj_set_width(song_artist_label, lv_pct(100));
-			lv_obj_set_style_max_width(song_artist_label, LV_COORD_MAX, 0);
-		}
-		lv_obj_set_hidden(song_text_obj, false);
-
-		if (fav_btn_obj && song_side_obj) {
-			lv_obj_set_parent(fav_btn_obj, song_side_obj);
-			lv_obj_move_to_index(fav_btn_obj, 0);
-		}
-		if (format_label) {
-			lv_obj_set_hidden(format_label, false);
-		}
-		if (song_side_obj) {
-			lv_obj_set_hidden(song_side_obj, false);
-		}
-
-		lv_obj_set_hidden(alt_text_col, true);
-		lv_obj_set_hidden(alt_fav_circle, true);
-		if (layout_wave_now && wave_canvas) {
-			lv_obj_set_hidden(wave_box, false);
-			lv_obj_move_to_index(wave_box, lv_obj_get_index(progress_slider));
-			slider_over_waveform(true);
-		} else {
-			slider_over_waveform(false);
-			if (wave_box) {
-				lv_obj_set_hidden(wave_box, true);
-			}
-		}
+	if (fav_btn_obj && song_side_obj) {
+		lv_obj_set_parent(fav_btn_obj, song_side_obj);
+		lv_obj_move_to_index(fav_btn_obj, 0);
+	}
+	if (format_label) {
+		lv_obj_set_hidden(format_label, false);
+	}
+	if (song_side_obj) {
+		lv_obj_set_hidden(song_side_obj, false);
 	}
 
-	// Bigger targets in this arrangement. The star's button is as big as the
-	// disc it sits in, which is what a finger aims at; a press beyond the disc
-	// could not reach it anyway, since LVGL looks for a child only inside its
-	// parent.
 	if (fav_btn_obj) {
-		lv_obj_set_size(fav_btn_obj, layout_alt_now ? ALT_FAV_SIZE : FAV_BTN_W, layout_alt_now ? ALT_FAV_SIZE : FAV_BTN_H);
-	}
-	lv_obj_t *const transport[] = {prev_btn_obj, play_btn, next_btn_obj};
-	for (size_t i = 0; i < sizeof(transport) / sizeof(transport[0]); i++) {
-		if (transport[i]) {
-			lv_obj_set_ext_click_area(transport[i], layout_alt_now ? ALT_EXT_CLICK : 0);
-		}
+		lv_obj_set_size(fav_btn_obj, FAV_BTN_W, FAV_BTN_H);
 	}
 
 	if (layout_studio_now) {
@@ -3326,8 +2847,8 @@ static void apply_layout(void) {
 	}
 	align_title_with_star(); // the title may have just left its row, or come back to it
 
-	paint_alt_tint();
-	bar_over_player_update(); // Studio's bar blurs nothing of its own
+	paint_tint();
+	bar_over_player_update(); // Waveform's bar blurs nothing of its own
 }
 
 // Decides which arrangement the thing now playing gets, and moves the pieces
@@ -3340,25 +2861,14 @@ static void apply_layout(void) {
 // waveform: the bar's parent, size and transparency are decided here and
 // nowhere else.
 static void update_layout(const device_state_t *state) {
-	// Studio only wants a picture and a name, and takes whatever is playing:
-	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
-	player_layout_t deck = local && (layout_choice == PLAYER_LAYOUT_CARDS || layout_choice == PLAYER_LAYOUT_PULSE)
-							   ? layout_choice
-							   : PLAYER_LAYOUT_STANDARD;
-	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO || deck != PLAYER_LAYOUT_STANDARD;
-	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
-	bool alt = wave;
+	bool studio = layout_choice == PLAYER_LAYOUT_PULSE && local;
 
-	if (studio == layout_studio_now && deck == layout_deck_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
-		alt_title_pill) {
+	if (studio == layout_studio_now && lyrics == lyrics_allowed) {
 		return;
 	}
 	layout_studio_now = studio;
-	layout_deck_now = deck;
-	layout_alt_now = alt;
-	layout_wave_now = wave;
 	lyrics_allowed = lyrics;
 	// Up only with words for this very file; while they are still being read,
 	// as they were, so a track change does not take the page down and up again.
@@ -3372,196 +2882,14 @@ static void update_layout(const device_state_t *state) {
 	lyrics_request(state);
 
 	// The blurred copy is made at the shape of whatever shows it, so moving in
-	// or out of Studio means the one on hand is the wrong shape and the picture
+	// or out of Waveform means the one on hand is the wrong shape and the picture
 	// is asked for again. Only on a change of arrangement, which is a setting
 	// the user has just touched.
-	// So does a sleeve of another size, between Studio and the two like it.
-	int want_w, want_h;
-	cover_request_size(&want_w, &want_h);
-	if ((studio != backdrop_is_studio || (studio && want_w != cover_asked_w)) && cover_shown_path[0]) {
+	if (studio != backdrop_is_studio && cover_shown_path[0]) {
 		reload_cover(cover_shown_path);
 	}
-	if (deck == PLAYER_LAYOUT_PULSE) {
-		envelope_want(state->current_file);
-	} else {
-		envelope_want(NULL);
-	}
-	deck_sync(state, false);
+	envelope_want(studio ? state->current_file : NULL);
 	pulse_sync();
-}
-
-// ---------------------------------------------------------------------------
-// the shape of the track
-// ---------------------------------------------------------------------------
-
-// Paints the bars into the canvas buffer by hand.
-//
-// RGB565A8, and written directly rather than through the drawing pipeline: the
-// gaps between the bars have to let the blurred sleeve through, an RGB565
-// canvas would lay an opaque rectangle over it, and one LVGL object per bar is
-// one more thing to lay out on every track change.
-//
-// The buffer is the colour plane followed by the alpha plane, which is what
-// LVGL means by RGB565A8.
-//
-// Each bar is a capsule rather than a rectangle: `cap` is how far the drawn
-// column is pulled in at that horizontal offset, from the circle of diameter
-// `solid` that rounds the ends. A silent stretch is then a row of dots rather
-// than a row of ticks, which is the shape this player's buttons and pills are
-// already drawn in.
-// The bars all start at the same place and are all the same width, and two
-// callers besides the painter need to know where: one to work out how far along
-// the playhead is in pixels, the other to compare that with what is on screen.
-static void wave_geometry(int *bar_w, int *left) {
-	int w = wave_w;
-	int b = w / WAVEFORM_BARS;
-	if (b < 1) {
-		b = 1;
-	}
-	*bar_w = b;
-	*left = (w - b * WAVEFORM_BARS) / 2;
-}
-
-// How far along the strip the playhead is, in pixels of the canvas.
-//
-// Pixels and not columns: a column is a forty-eighth of the track, so a column
-// boundary stands still for several seconds and then jumps. In pixels the
-// playhead moves by one every half second or so, and the bar it is inside is
-// lit up to the playhead rather than all at once.
-//
-// Along the same stretch as the bar laid over it (see view_start), so a finger
-// on the strip lands where the lit part says it will.
-static int wave_played_px(double position) {
-	int bar_w, left;
-	wave_geometry(&bar_w, &left);
-	double fraction = view_length > 0.1 ? view_value(position) / 1000.0 : 0.0;
-	return left + (int)(fraction * bar_w * WAVEFORM_BARS);
-}
-
-static void wave_paint(int played_px) {
-	if (!wave_buf || !wave_canvas) {
-		return;
-	}
-
-	// The buffer's own width, and never the object's: an object that has not
-	// been laid out yet answers with something else, and painting to that
-	// number writes past the end of the buffer.
-	int w = wave_w;
-	int h = WAVE_HEIGHT;
-	if (w <= 0) {
-		return;
-	}
-
-	uint16_t *colour = (uint16_t *)wave_buf;
-	uint8_t *alpha = wave_buf + (size_t)w * h * 2;
-	memset(alpha, 0, (size_t)w * h);
-
-	lv_color_t tint = alt_mark();
-	uint16_t packed = (uint16_t)(((tint.red & 0xF8) << 8) | ((tint.green & 0xFC) << 3) | (tint.blue >> 3));
-
-	int bar_w, left;
-	wave_geometry(&bar_w, &left);
-	int solid = bar_w - WAVE_BAR_GAP;
-	if (solid < 1) {
-		solid = 1;
-	}
-	int middle = h / 2;
-
-	// The tallest a bar may be drawn, with the cap and a pixel of air left over
-	// so that a loud passage does not end flat against the top edge -- which is
-	// exactly what reads as clipped audio.
-	int reach = h / 2 - 1 - solid / 2;
-	if (reach < WAVE_MIN_BAR) {
-		reach = WAVE_MIN_BAR;
-	}
-
-	for (int i = 0; i < WAVEFORM_BARS; i++) {
-		int value = i < wave_ready ? wave_bars[i] : 0;
-		int half = value * reach / 255;
-		if (half < WAVE_MIN_BAR) {
-			half = WAVE_MIN_BAR;
-		}
-		int x0 = left + i * bar_w;
-		for (int dx = 0; dx < solid; dx++) {
-			int x = x0 + dx;
-			if (x < 0 || x >= w) {
-				continue;
-			}
-			// Decided per column of pixels rather than per bar, which is what
-			// lets the playhead stand in the middle of a bar.
-			uint8_t opa = x < played_px ? WAVE_PAST_OPA : WAVE_TODO_OPA;
-			// Doubled coordinates, so that an even-width bar can have its
-			// centre between two pixels without any rounding.
-			int d2 = 2 * dx - (solid - 1);
-			int cap = (solid - (int)utils_isqrt32((uint32_t)(solid * solid - d2 * d2))) / 2;
-
-			for (int y = middle - half + cap; y <= middle + half - cap; y++) {
-				if (y < 0 || y >= h) {
-					continue;
-				}
-				size_t at = (size_t)y * w + x;
-				colour[at] = packed;
-				alpha[at] = opa;
-			}
-		}
-	}
-
-	lv_obj_invalidate(wave_canvas);
-}
-
-// Moves the played part of the shape to `seconds`, if that has moved it at all.
-//
-// The guard is what keeps this cheap enough to call at fifteen frames a second:
-// repainting is eighty kilobytes of buffer and an invalidate, and on a track of
-// any length the answer changes about twice a second.
-static void wave_preview(double seconds) {
-	if (!layout_wave_now || !wave_canvas || view_length <= 0.1) {
-		return;
-	}
-	int px = wave_played_px(seconds);
-	if (px == wave_drawn) {
-		return;
-	}
-	wave_drawn = px;
-	wave_paint(px);
-}
-
-// Asks for this track's shape and repaints when either the shape or the
-// playhead has moved. Called from the progress poll, so it runs twice a second
-// while something is playing and once every two seconds otherwise.
-static void wave_refresh(const char *path, double position) {
-	if (!layout_wave_now || !wave_canvas) {
-		return;
-	}
-
-	// Compared with what is on screen as well as counted: while the shape is
-	// being worked out the columns already shown are scaled again whenever a
-	// louder one arrives.
-	int had = wave_ready;
-	uint8_t before[WAVEFORM_BARS];
-	memcpy(before, wave_bars, sizeof(before));
-	if (path && path[0]) {
-		wave_ready = waveform_get(path, wave_bars);
-	} else {
-		wave_ready = 0;
-	}
-	bool same_shape = wave_ready == had && memcmp(before, wave_bars, (size_t)wave_ready) == 0;
-
-	int px = wave_played_px(position);
-	uint32_t tone = album_tone;
-	if (px == wave_drawn && same_shape && tone == wave_drawn_tone) {
-		return;
-	}
-	wave_drawn = px;
-	wave_drawn_tone = tone;
-	wave_paint(px);
-}
-
-// The size the sleeve is asked for in the arrangement in force (see
-// reload_cover()).
-static void cover_request_size(int *w, int *h) {
-	*w = layout_studio_now ? studio_cover_geometry(NULL) : cover_box_w;
-	*h = layout_studio_now ? *w : cover_box_h;
 }
 
 // The next track's cover, made and kept in the cache while this one plays, so
@@ -3576,9 +2904,7 @@ static void prefetch_next_cover(void) {
 	if (!playlist_peek_auto(next, sizeof(next)) || strcmp(next, cover_shown_path) == 0) {
 		return;
 	}
-	int w, h;
-	cover_request_size(&w, &h);
-	coverloader_prefetch_player(next, w, h);
+	coverloader_prefetch_player(next, cover_box_w, cover_box_h);
 }
 
 // Throws away what is on screen and asks for the artwork of `filepath`. The
@@ -3609,13 +2935,13 @@ static void reload_cover(const char *filepath) {
 	// too: until the new one is made they are on a plain dark page.
 	lyrics_bg_forget();
 	if (layout_studio_now && studio_bg) {
-		lv_image_set_src(studio_bg, NULL); // Studio's points at the backdrop freed below
+		lv_image_set_src(studio_bg, NULL); // Waveform's points at the backdrop freed below
 	}
 	cover_free(&current_cover);
 	current_cover_generation++;
-	// In Cards and with the bars the page behind stays as it is until the new
-	// song's is ready: the cards are still sliding over it.
-	bool hold = layout_deck_now && backdrop_is_studio && studio_bg && filepath && filepath[0] &&
+	// With the waveform the page behind stays as it is until the new song's is
+	// ready: the shape is still moving over it.
+	bool hold = layout_studio_now && backdrop_is_studio && studio_bg && filepath && filepath[0] &&
 				(current_backdrop.pixels || held_backdrop.pixels);
 	if (hold && current_backdrop.pixels) {
 		cover_image_t old = held_backdrop;
@@ -3634,9 +2960,8 @@ static void reload_cover(const char *filepath) {
 	bar_over_player_update();
 
 	cover_show(false);
-	// Studio holds pointers to both of those, so it is told in the same breath:
-	// its sleeve and its background come down and the empty square goes up for
-	// as long as the decode takes.
+	// The waveform's background points at one of those, so it is told in the same
+	// breath.
 	if (layout_studio_now) {
 		studio_refresh_cover();
 	}
@@ -3645,7 +2970,7 @@ static void reload_cover(const char *filepath) {
 	if (!hold) {
 		set_over_cover(false);
 		album_tone = 0;
-		paint_alt_tint();
+		paint_tint();
 	}
 
 	lv_obj_invalidate(cover_panel);
@@ -3655,17 +2980,7 @@ static void reload_cover(const char *filepath) {
 		backdrop_is_studio = layout_studio_now;
 		cover_set_backdrop_upright(backdrop_is_studio);
 
-		// The sleeve is asked for at the size the arrangement in force will
-		// draw it. A picture that does not match its widget is resampled by
-		// LVGL on every frame it is drawn, and every frame is what a sheet
-		// being dragged, or the control centre coming down over it, means: in
-		// Studio the picture is decoded at the width of the screen and shown
-		// at two thirds of it, and that resampling is the interface's core
-		// being spent again and again on an answer that never changes.
-		int cover_w, cover_h;
-		cover_request_size(&cover_w, &cover_h);
-		cover_asked_w = cover_w;
-		coverloader_request_player(filepath, cover_w, cover_h, backdrop_w,
+		coverloader_request_player(filepath, cover_box_w, cover_box_h, backdrop_w,
 								   backdrop_is_studio ? backdrop_studio_h : backdrop_h);
 		cover_request_outstanding = true;
 
@@ -3784,9 +3099,12 @@ static void apply_cover_result(void) {
 			current_backdrop = new_backdrop;
 			current_backdrop.dsc.data = current_backdrop.pixels;
 			lv_obj_set_style_bg_image_src(player_menu, &current_backdrop.dsc, 0);
+			backdrop_hardest = cover_backdrop_hardest(&current_backdrop.dsc, NULL);
+		} else {
+			backdrop_hardest = theme()->panel;
 		}
 
-		// The dark backdrop is up: light chrome, in both themes.
+		// The backdrop is up: the chrome takes its colours from it.
 		set_over_cover(true);
 
 		// And the sleeve's own colour, which is what the alternative layout is
@@ -3803,7 +3121,7 @@ static void apply_cover_result(void) {
 			tone = 0;
 		}
 		album_tone = tone ? cover_tone_stretched(tone) : 0;
-		paint_alt_tint();
+		paint_tint();
 
 		// The words' background, ready before they are pulled in.
 		lyrics_bg_prepare();
@@ -3819,18 +3137,17 @@ static void apply_cover_result(void) {
 			held_backdrop_drop();
 			set_over_cover(false);
 			album_tone = 0;
-			paint_alt_tint();
+			paint_tint();
 		}
 	}
 	bar_over_player_update();
 	if (lyrics_progress > 0) {
-		lyrics_look(true); // Studio's backdrop has arrived, or there is none
+		lyrics_look(true); // Waveform's backdrop has arrived, or there is none
 	}
 	cover_incoming_id = 0;
 
-	// Studio draws both of these itself -- the sleeve smaller and the blurred
-	// copy across the whole screen -- so it is told here, where they land,
-	// rather than asked on a timer.
+	// With the waveform the blurred copy goes across the whole screen: told here,
+	// where it lands, rather than asked on a timer.
 	if (layout_studio_now) {
 		studio_refresh_cover();
 	}
@@ -3874,6 +3191,8 @@ static void update_repeat_button(void);
 // Repaints the bits that are coloured by hand, and rebuilds the blurred
 // artwork behind the controls -- it is dimmed towards the page background, so
 // it has to be regenerated when that background changes.
+static bool theme_seen; // the side below is known
+
 static void player_refresh_theme(void) {
 	if (!cover_panel)
 		return;
@@ -3886,21 +3205,38 @@ static void player_refresh_theme(void) {
 	lv_obj_set_style_image_recolor(cover_placeholder_icon, theme()->text_secondary, 0);
 	// R1 fork 1.5.5-beta1: the backdrop follows the theme -- washed towards
 	// white in a light one, darkened in a dark one.
-	cover_set_backdrop_light(!theme()->dark);
-	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
-	held_backdrop_drop(); // in the old theme's shade
-	deck_refresh_theme();
-	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
-	update_repeat_button();
-	update_speed_button();
+	static bool light_side;
+	bool light = !theme()->dark;
+	bool side_changed = !theme_seen || light != light_side;
+	theme_seen = true;
+	light_side = light;
+	cover_set_backdrop_light(light);
 
-	device_state_t state;
-	device_state_get(&state);
-	refresh_cover(state.current_file);
+	// Between light and dark the blurred copies on hand are in the wrong shade
+	// for the type that goes on them, and asking whether the picture is still
+	// the same one -- which is all refresh_cover() does -- says yes and leaves
+	// them up: white words on a page washed for dark ones (R1 fork 1.5.7). So
+	// they go at once, and the same artwork is asked for again.
+	if (side_changed && cover_shown_path[0] && (current_cover.pixels || cover_request_outstanding)) {
+		cover_id_state = COVER_ID_IDLE;
+		cover_incoming_id = 0;
+		backdrop_is_studio = false; // nothing is held over: it is the old shade
+		reload_cover(cover_shown_path);
+	}
+	paint_tint();
+
 	if (lyrics_pane) {
 		lyrics_look(lyrics_look_on); // the words in the new theme's colours
+		if (lyrics_cur.synced) {
+			uint32_t lines = lv_obj_get_child_count(lyrics_view);
+			for (uint32_t i = 0; i < lines; i++) {
+				if ((int)i != lyrics_lit) {
+					lv_obj_set_style_text_opa(lv_obj_get_child(lyrics_view, (int32_t)i), LYRICS_DIM_OPA, 0);
+				}
+			}
+		}
 	}
+	bar_over_player_update();
 }
 
 static void update_qobuz_badge(void);
@@ -3943,9 +3279,6 @@ static void refresh_now_playing(void) {
 		// two lines as a track, carrying the two things a radio knows.
 		scrolltext_set(song_title_label, state.metadata.title);
 		scrolltext_set(song_artist_label, state.metadata.artist);
-		lyrics_head_sync();
-		alt_pills_sync();
-
 		update_fav_button();
 		update_format_label(&state);
 
@@ -3962,8 +3295,6 @@ static void refresh_now_playing(void) {
 	// Whose name goes under the title: see metadata_shown_artist().
 	const char *artist = metadata_shown_artist(&state.metadata);
 	scrolltext_set(song_artist_label, artist);
-	lyrics_head_sync();
-	alt_pills_sync();
 
 	update_fav_button();
 	update_format_label(&state);
@@ -3972,8 +3303,7 @@ static void refresh_now_playing(void) {
 	lyrics_request(&state);
 
 	refresh_cover(file);
-	deck_sync(&state, true);
-	if (layout_deck_now == PLAYER_LAYOUT_PULSE) {
+	if (layout_studio_now) {
 		envelope_want(file);
 	}
 }
@@ -3987,8 +3317,6 @@ static void refresh_now_playing(void) {
 static void refresh_live_texts(const device_state_t *state) {
 	scrolltext_set(song_title_label, state->metadata.title);
 	scrolltext_set(song_artist_label, state->metadata.artist);
-	lyrics_head_sync();
-	alt_pills_sync();
 	update_fav_button();
 	update_format_label(state);
 
@@ -4167,10 +3495,12 @@ static void update_fav_button(void) {
 	// colour again".
 	if (starred) {
 		lv_image_set_src(fav_btn_icon, &icon_star_filled);
-		lv_obj_set_style_image_recolor(fav_btn_icon, lv_color_make(246, 211, 45), 0); // Adwaita yellow
+		// Adwaita yellow, deeper on a light page.
+		lv_obj_set_style_image_recolor(fav_btn_icon,
+									   theme_readable(lv_color_make(246, 211, 45), chrome_page(), THEME_READ_ICON), 0);
 	} else {
 		lv_image_set_src(fav_btn_icon, &icon_star);
-		lv_obj_set_style_image_recolor(fav_btn_icon, layout_alt_now ? alt_ink() : lv_color_make(150, 150, 150), 0);
+		lv_obj_set_style_image_recolor(fav_btn_icon, chrome_quiet(), 0);
 	}
 	lv_obj_set_style_image_recolor_opa(fav_btn_icon, LV_OPA_COVER, 0);
 }
@@ -4261,7 +3591,7 @@ static void fav_btn_event_cb(lv_event_t *e) {
 
 // The format line, the way the stock player writes it: "16/44.1 FLAC".
 static void update_format_label(const device_state_t *state) {
-	// The mark beside it in Studio, which is the same question asked of the
+	// The mark beside it in Waveform, which is the same question asked of the
 	// stream rather than of the library. Here because this is where the format
 	// line is worked out, and the two say one thing between them.
 	if (layout_studio_now && studio_quality_icon) {
@@ -4388,7 +3718,7 @@ static void update_speed_button(void) {
 		return;
 	}
 	bool normal = speed_current_permille() == AUDIOBOOK_SPEED_NORMAL;
-	lv_obj_set_style_image_recolor(speed_btn_icon, normal ? lv_color_make(100, 100, 100) : chrome_accent(), 0);
+	lv_obj_set_style_image_recolor(speed_btn_icon, normal ? chrome_quiet() : chrome_accent(), 0);
 	lv_obj_set_style_image_recolor_opa(speed_btn_icon, LV_OPA_COVER, 0);
 }
 
@@ -4438,7 +3768,7 @@ static void update_repeat_button(void) {
 	// The active mode wears the accent colour of the moment, read each time
 	// rather than frozen, so it follows a change of accent.
 	lv_color_t active = chrome_accent();
-	lv_color_t inactive = lv_color_make(100, 100, 100);
+	lv_color_t inactive = chrome_quiet();
 
 	const lv_image_dsc_t *icon;
 	lv_color_t color;
@@ -4577,13 +3907,11 @@ static void update_progress(void) {
 	smooth_timer_sync();
 
 	set_progress_label(state.progress_current_secs, current_total_length);
-	wave_refresh(cover_shown_path, state.progress_current_secs);
 	if (state.status == AUDIO_STATUS_PLAYING && !state.live) {
 		device_state_read_ahead(state.progress_current_secs, state.progress_total_secs);
 	}
 	lyrics_request(&state);
 	lyrics_follow(state.progress_current_secs);
-	deck_sync(&state, true);
 	apply_playback_status(state.status);
 	// Asked every poll rather than only on a track change: the answer comes
 	// from the audiobook index, which a scan finishing can change under a
@@ -4912,11 +4240,6 @@ static void progress_slider_event_cb(lv_event_t *e) {
 
 		formatDoubleSeconds(seconds - view_start, progress_label_text, sizeof(progress_label_text));
 		lv_label_set_text(elapsed_label, progress_label_text);
-
-		// And so does the waveform, when that is what is being dragged. The
-		// poll is paused for the duration of the press, so without this the
-		// bars would stand still under the finger and only jump at the release.
-		wave_preview(seconds);
 	}
 }
 
@@ -4949,7 +4272,6 @@ static void smooth_timer_cb(lv_timer_t *timer) {
 	if (value != lv_slider_get_value(progress_slider)) {
 		lv_slider_set_value(progress_slider, value, LV_ANIM_OFF);
 	}
-	wave_preview(seconds);
 	lyrics_follow(seconds);
 }
 
@@ -5015,8 +4337,8 @@ void player_layout_set(player_layout_t layout) {
 	config_set_int("screen", "player_layout_alt", (int)layout);
 	config_save();
 
-	// Not apply_layout() directly: choosing Alternative while a radio station
-	// is on must not put the alternative arrangement up. What the setting does
+	// Not apply_layout() directly: choosing Waveform while a radio station is on
+	// must not put that arrangement up. What the setting does
 	// is change the answer update_layout() will give, so it is asked again.
 	device_state_t state;
 	device_state_get(&state);
@@ -5075,8 +4397,6 @@ void player_refresh_artist(void) {
 		return;
 	}
 	scrolltext_set(song_artist_label, metadata_shown_artist(&state.metadata));
-	lyrics_head_sync();
-	alt_pills_sync();
 }
 
 // Public face of refresh_now_playing, for callers that started playback
@@ -5206,7 +4526,7 @@ const cover_image_t *player_current_cover(unsigned *generation) {
 }
 
 // The status bar over the open player, when it stays up there: blurring the
-// cover under it, on nothing in Studio -- the blurred picture behind
+// cover under it, on nothing in Waveform -- the blurred picture behind
 // everything is already there -- and in the page's own colours while there is
 // no picture at all, where white would be lost on a light theme.
 static void bar_over_player_update(void) {
@@ -5242,9 +4562,6 @@ void player_set_statusbar_always(bool on) {
 	}
 	if (layout_studio_now) {
 		studio_place();
-		if (layout_deck_now && studio_cover_size != cover_asked_w && cover_shown_path[0]) {
-			reload_cover(cover_shown_path); // the sleeve is another size beside the bar
-		}
 	}
 	lyrics_layout();
 
@@ -5449,7 +4766,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 		// vertical it stays a scroll -- no more sideways shimmy of the page
 		// during a fast flick.
 		if (!drag_committed) {
-			if (lv_indev_get_scroll_obj(indev)) {
+			if (lv_indev_get_scroll_obj(indev) || coverflow_drag_active()) {
 				dragging = false;
 				return;
 			}
@@ -5550,44 +4867,17 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 }
 
 // ---------------------------------------------------------------------------
-// R1 fork 1.5.6-beta1: Cards and the moving bars
+// The waveform
 // ---------------------------------------------------------------------------
 
-// The cards are told which song is playing; they know the rest from the queue.
-static void deck_sync(const device_state_t *state, bool animate) {
-	if (layout_deck_now == PLAYER_LAYOUT_CARDS && state->current_file[0]) {
-		deck_track(state->current_file, animate && sheet_open && lyrics_progress == 0);
-	}
-}
-
-// A card has been swiped to the front: the music follows. Down is always the
-// song before, where the button starts a song again once it is under way.
-static void deck_step(int direction) {
-	if (direction > 0) {
-		player_screen_next();
-		return;
-	}
-	if (device_state_prev(NULL, 0)) {
-		refresh_now_playing();
-	}
-	update_progress();
-}
-
-static void deck_gesture_cb(lv_event_t *e) {
-	if (layout_deck_now != PLAYER_LAYOUT_CARDS) {
-		return;
-	}
-	deck_gesture(e, sheet_open && !drag_committed && !lyrics_swiped && !lyrics_now && lyrics_progress == 0);
-}
-
-// The bars move while the song does and somebody can see them.
+// It moves while the song does and somebody can see it.
 static void pulse_sync(void) {
-	if (layout_deck_now != PLAYER_LAYOUT_PULSE) {
+	if (!layout_studio_now) {
 		return;
 	}
 	pulse_colour(chrome_accent());
-	pulse_run(progress_running && sheet_open && power_screen_is_on() && lyrics_progress == 0, progress_anchor_secs,
-			  progress_anchor_tick);
+	bool seen = sheet_open && power_screen_is_on() && lyrics_progress == 0 && !coverflow_is_up();
+	pulse_run(progress_running && seen, progress_anchor_secs, progress_anchor_tick);
 }
 
 // Builds the player sheet: artwork, controls and the poll that drives them.
@@ -5725,34 +5015,6 @@ void player_init(gui_config_t *cfg) {
 	lv_label_set_text(format_label, "");
 	lv_obj_add_style(format_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(format_label, &font_ui_18, 0);
-
-	// The shape of the track, and the slider laid over it that still does the
-	// seeking. Two things in the same place rather than one: drawing a
-	// waveform is one job and reading a drag is another, and the slider
-	// already knows how to do the second.
-	wave_box = lv_obj_create(player_menu);
-	lv_obj_remove_style_all(wave_box);
-	lv_obj_set_size(wave_box, lv_pct(100), WAVE_HEIGHT);
-	lv_obj_set_scrollable(wave_box, false);
-	lv_obj_set_hidden(wave_box, true);
-
-	{
-		wave_w = (int)cfg->screen_width - 2 * cfg->padding;
-		if (wave_w < WAVEFORM_BARS) {
-			wave_w = WAVEFORM_BARS;
-		}
-		wave_buf = malloc((size_t)wave_w * WAVE_HEIGHT * 3);
-		if (wave_buf) {
-			memset(wave_buf, 0, (size_t)wave_w * WAVE_HEIGHT * 3);
-			wave_canvas = lv_canvas_create(wave_box);
-			lv_canvas_set_buffer(wave_canvas, wave_buf, wave_w, WAVE_HEIGHT, LV_COLOR_FORMAT_RGB565A8);
-			lv_obj_set_size(wave_canvas, wave_w, WAVE_HEIGHT);
-			lv_obj_align(wave_canvas, LV_ALIGN_CENTER, 0, 0);
-			lv_obj_set_clickable(wave_canvas, false);
-		} else {
-			fprintf(stderr, "player: no room for the waveform; the alternative layout keeps the bar\n");
-		}
-	}
 
 	// Playback progress, drawn as described at PROGRESS_TRACK_HEIGHT.
 	progress_slider = lv_slider_create(player_menu);
@@ -5960,10 +5222,9 @@ void player_init(gui_config_t *cfg) {
 	cover_panel = lv_obj_create(player_screen);
 	// Dragging the artwork to the right pushes the player back off screen.
 	player_sheet_attach_drag(cover_panel, false);
-	// Studio stretches the panel down over the top of the controls, where the
+	// Waveform stretches the panel down over the top of the controls, where the
 	// taller shape of the track can reach: presses there go to the slider.
 	lv_obj_set_adv_hittest(cover_panel, true);
-	lv_obj_add_event_cb(cover_panel, cover_panel_hit_test_cb, LV_EVENT_HIT_TEST, NULL);
 	lv_obj_set_size(cover_panel, cover_size, cover_size);
 	lv_obj_align(cover_panel, LV_ALIGN_TOP_MID, 0, 0);
 	lv_obj_set_style_bg_color(cover_panel, theme()->cover_bg, 0);
@@ -6019,69 +5280,12 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_style_image_recolor_opa(cover_placeholder_icon, LV_OPA_COVER, 0);
 	lv_obj_center(cover_placeholder_icon);
 
-	// Where the title and the star go in the alternative layout: two pills in
-	// one bottom corner of the sleeve and a disc in the other. Built empty and
-	// hidden; apply_layout() moves the real labels into them.
-	//
-	// Children of cover_panel so they sit on the sleeve and travel with it.
-	// The column is what keeps the two pills stacked and both left-aligned
-	// while each is only as wide as its own words.
-	alt_text_col = lv_obj_create(cover_panel);
-	lv_obj_remove_style_all(alt_text_col);
-	lv_obj_set_size(alt_text_col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-	lv_obj_align(alt_text_col, LV_ALIGN_BOTTOM_LEFT, ALT_PAD, -ALT_PAD);
-	lv_obj_set_flex_flow(alt_text_col, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(alt_text_col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-	lv_obj_set_style_pad_row(alt_text_col, 6, 0);
-	lv_obj_set_scrollable(alt_text_col, false);
-	lv_obj_set_hidden(alt_text_col, true);
-	// None of this takes presses. A plain object is clickable the moment it is
-	// made, and these lie on the artwork -- which is the surface the player is
-	// dragged shut by. Left clickable they swallowed every gesture that began
-	// on the title, so putting the player away by pushing it off the right of
-	// the screen worked everywhere except on the words naming the track.
-	lv_obj_set_clickable(alt_text_col, false);
-
-	for (int i = 0; i < 2; i++) {
-		lv_obj_t *pill = lv_obj_create(alt_text_col);
-		lv_obj_remove_style_all(pill);
-		lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
-		lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
-		lv_obj_set_style_pad_hor(pill, ALT_PILL_PAD_H, 0);
-		lv_obj_set_style_pad_ver(pill, ALT_PILL_PAD_V, 0);
-		lv_obj_set_size(pill, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-		// No shadow. There was one, to keep a pill from disappearing into a
-		// patch of sleeve the same colour as itself -- but that was when the
-		// fill was the sleeve's colour at full strength. It is now a dark
-		// surface of fixed weight, which separates from artwork on its own, and
-		// the shadow under it only made the pill look pasted on.
-		lv_obj_set_scrollable(pill, false);
-		lv_obj_set_clickable(pill, false);
-		if (i == 0) {
-			alt_title_pill = pill;
-		} else {
-			alt_artist_pill = pill;
-		}
-	}
-
-	alt_fav_circle = lv_obj_create(cover_panel);
-	lv_obj_remove_style_all(alt_fav_circle);
-	lv_obj_set_size(alt_fav_circle, ALT_FAV_SIZE, ALT_FAV_SIZE);
-	lv_obj_set_style_radius(alt_fav_circle, LV_RADIUS_CIRCLE, 0);
-	lv_obj_set_style_bg_opa(alt_fav_circle, LV_OPA_COVER, 0);
-	lv_obj_align(alt_fav_circle, LV_ALIGN_BOTTOM_RIGHT, -ALT_PAD, -ALT_PAD);
-	lv_obj_set_scrollable(alt_fav_circle, false);
-	// Likewise: the star's own button is a child of this and takes its own
-	// presses, so the disc around it has no reason to take any.
-	lv_obj_set_clickable(alt_fav_circle, false);
-	lv_obj_set_hidden(alt_fav_circle, true);
-
 	cover_img = lv_image_create(cover_panel);
 	lv_obj_center(cover_img);
 	lv_obj_set_hidden(cover_img, true);
 
 	// ---------------------------------------------------------------------
-	// Studio: the blurred sleeve behind the whole screen, and everything else
+	// Waveform: the blurred sleeve behind the whole screen, and everything else
 	// laid out over it.
 	//
 	// The background is a child of the page rather than of the artwork, so it
@@ -6118,17 +5322,13 @@ void player_init(gui_config_t *cfg) {
 
 	studio_head = lv_obj_create(studio_box);
 	lv_obj_remove_style_all(studio_head);
-	lv_obj_set_size(studio_head, cover_size - 2 * STUDIO_MARGIN, STUDIO_HEAD_H);
+	lv_obj_set_size(studio_head, cover_size - 2 * STUDIO_MARGIN, STUDIO_NAMES_H);
 	lv_obj_set_scrollable(studio_head, false);
 	lv_obj_set_clickable(studio_head, false);
 
-	// Centred in the head and not filling it: the ellipsis sits at the right
-	// edge and the chevron at the left, and the two names have to stop before
-	// they reach either -- on both sides, or a long title would be centred
-	// against one of them.
 	studio_text_col = lv_obj_create(studio_head);
 	lv_obj_remove_style_all(studio_text_col);
-	lv_obj_set_size(studio_text_col, cover_size - 2 * STUDIO_MARGIN - 2 * 68, LV_SIZE_CONTENT);
+	lv_obj_set_size(studio_text_col, cover_size - 4 * STUDIO_MARGIN, LV_SIZE_CONTENT);
 	lv_obj_align(studio_text_col, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_flex_flow(studio_text_col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(studio_text_col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -6137,34 +5337,6 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_set_scrollable(studio_text_col, false);
 	lv_obj_set_clickable(studio_text_col, false);
 
-	// The sleeve at whatever size studio_place() settles on. The picture is
-	// decoded at the width of the screen for the standard arrangement, so it is
-	// scaled down here rather than decoded twice.
-	studio_cover = lv_image_create(studio_box);
-	lv_obj_set_ignore_layout(studio_cover, true);
-	lv_image_set_inner_align(studio_cover, LV_IMAGE_ALIGN_STRETCH);
-	lv_obj_set_clickable(studio_cover, false);
-
-	// What stands in the sleeve's place when the track has no artwork: the same
-	// surface and the same mark the full-width cover panel uses, at the size
-	// this arrangement gives the sleeve.
-	studio_empty = lv_obj_create(studio_box);
-	lv_obj_set_ignore_layout(studio_empty, true);
-	lv_obj_add_style(studio_empty, &theme_style_panel, 0);
-	lv_obj_set_style_border_width(studio_empty, 0, 0);
-	lv_obj_set_style_radius(studio_empty, 8, 0);
-	lv_obj_set_scrollable(studio_empty, false);
-	lv_obj_set_clickable(studio_empty, false);
-	lv_obj_set_hidden(studio_empty, true);
-
-	studio_empty_icon = lv_image_create(studio_empty);
-	lv_obj_set_style_image_recolor_opa(studio_empty_icon, LV_OPA_COVER, 0);
-	lv_obj_center(studio_empty_icon);
-	lv_obj_set_clickable(studio_empty_icon, false);
-
-	// Cards under the names and the buttons; the bars below the sleeve.
-	deck_init(studio_box, deck_step);
-	lv_obj_move_to_index(deck_object(), 0);
 	pulse_init(studio_box);
 
 	studio_quality = lv_obj_create(studio_box);
@@ -6181,10 +5353,6 @@ void player_init(gui_config_t *cfg) {
 	studio_quality_icon = lv_image_create(studio_quality);
 
 	lyrics_build();
-	lv_event_code_t const card_events[] = {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST};
-	for (size_t i = 0; i < sizeof(card_events) / sizeof(card_events[0]); i++) {
-		lv_obj_add_event_cb(cover_panel, deck_gesture_cb, card_events[i], NULL);
-	}
 
 	// Last, so it is above the artwork: an invisible strip exactly where the
 	// status bar would be, owning the pull-down that opens the control centre.
@@ -6213,14 +5381,10 @@ void player_init(gui_config_t *cfg) {
 	// Whichever arrangement was left selected, now that every widget it moves
 	// exists.
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
-	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE)	? PLAYER_LAYOUT_ALTERNATIVE
-					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
-					: (saved == (int)PLAYER_LAYOUT_CARDS)		? PLAYER_LAYOUT_CARDS
-					: (saved == (int)PLAYER_LAYOUT_PULSE)		? PLAYER_LAYOUT_PULSE
-																: PLAYER_LAYOUT_STANDARD;
+	// Any other number is an arrangement that is gone (R1 fork 1.5.7).
+	layout_choice = saved == (int)PLAYER_LAYOUT_PULSE ? PLAYER_LAYOUT_PULSE : PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
-	layout_alt_now = false; // apply_layout() below puts the standard one up first
-	layout_studio_now = false;
+	layout_studio_now = false; // apply_layout() below puts the standard one up first
 	apply_layout();
 
 	theme_register_refresh(player_refresh_theme);

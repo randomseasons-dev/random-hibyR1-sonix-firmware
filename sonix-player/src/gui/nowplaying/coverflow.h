@@ -34,7 +34,7 @@
 // database.
 //
 // It is not a page but a sheet, like the control centre: it comes up over the
-// Musica grid following the finger, and goes back down the same way.
+// play page following the finger, and goes back down the same way.
 
 void coverflow_init(gui_config_t *cfg);
 
@@ -47,22 +47,24 @@ void coverflow_open(void);
 bool coverflow_enabled(void);
 void coverflow_set_enabled(bool on);
 
-// Puts the pull that opens the carousel on a page's grid -- the object its
-// tiles bubble their presses to. Only the Musica page asks for it. The gesture
-// starts only in the bottom band of the screen and only after a good upward
-// travel, so taps on the tiles are untouched; while the setting is off it
-// refuses, so switching it does not need the page rebuilt.
+// Puts the pull that opens the carousel on an object: upwards, from anywhere on
+// it. `may` is asked when the finger goes down and again when the pull is
+// recognised, for a page with other gestures of its own. While the setting is
+// off it refuses, so switching it does not need the page rebuilt.
 //
 // The way back out is the grip at the top of the carousel, pulled downwards.
 // The page has no chevron and no swipe-back: up and down belong to the column,
 // and an arrow drawn over the top record is an arrow in the way of the one
 // thing the page is for.
-void coverflow_attach_edge(lv_obj_t *grid, gui_config_t *cfg);
+void coverflow_attach_pull(lv_obj_t *obj, bool (*may)(void));
 
-// True while that pull is being followed, and for one tick afterwards. The
-// gesture starts on a tile, and the tile still gets its CLICKED when the finger
-// lifts, so every handler on the Musica grid has to ask -- otherwise the sheet
-// comes up with Generi or Esplora opened behind it.
+// Whether the sheet is on screen, or on its way in or out; and somebody to tell
+// when that changes.
+bool coverflow_is_up(void);
+void coverflow_set_shown_cb(void (*cb)(bool up));
+
+// True while that pull is being followed, and for one tick afterwards: what the
+// finger went down on still gets its CLICKED when it lifts, and has to ask.
 bool coverflow_drag_active(void);
 
 #endif /* COVERFLOW_H */

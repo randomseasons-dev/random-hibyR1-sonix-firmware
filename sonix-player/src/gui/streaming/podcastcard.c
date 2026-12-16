@@ -901,7 +901,7 @@ static void row_paint_choice(page_t *p, ep_row_t *row) {
 	int index = row->index;
 	bool on = p->selecting && index >= 0 && index < p->shown_count && p->chosen[p->shown[index]];
 	if (on) {
-		lv_obj_set_style_image_recolor(row->mark, theme()->accent, 0);
+		lv_obj_set_style_image_recolor(row->mark, theme()->accent_text, 0);
 	}
 	lv_obj_set_hidden(row->mark, !on);
 	lv_obj_set_hidden(row->menu_btn, p->selecting);

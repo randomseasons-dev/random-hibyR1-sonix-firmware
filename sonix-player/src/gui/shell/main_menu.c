@@ -171,7 +171,7 @@ static void order_save(void) {
 // across in two rows, their pictures shown smaller.
 #define BOXED_COLUMNS 3
 #define BOXED_ROWS 2
-#define BOXED_ICON 96
+#define BOXED_ICON (iconpacks_current() == ICONPACK_TILES ? 112 : 96)
 #define BOXED_NAME_GAP 10
 #define BOXED_GAP 14 // gridpage.c's GRID_GAP
 
@@ -343,6 +343,6 @@ void main_menu_init(gui_config_t *cfg) {
 	tile_grid = gridpage_build(main_menu_screen, cfg, NULL, 0, 2, 3, false);
 	homebox_init(main_menu_screen, cfg->top_bar_height);
 	// A pack change repaints the tiles at full size; this puts them back.
-	iconpacks_register_refresh(fit_boxed_icons);
+	iconpacks_register_refresh(layout_home);
 	rebuild_tiles();
 }

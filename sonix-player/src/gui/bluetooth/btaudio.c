@@ -219,7 +219,7 @@ static void rebuild_codec_list(void) {
 		settingsrow_add(codec_list, row->label, &value, codec_chosen_cb, row);
 
 		lv_label_set_text(value, in_force ? tr("in_use") : "");
-		lv_obj_set_style_text_color(value, theme()->accent, 0);
+		lv_obj_set_style_text_color(value, theme()->accent_text, 0);
 	}
 }
 

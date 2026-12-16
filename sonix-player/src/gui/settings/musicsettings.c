@@ -60,7 +60,7 @@ static void refresh_filter_checks(void) {
 	for (int i = 0; i < 4; i++) {
 		if (filter_checks[i]) {
 			lv_label_set_text(filter_checks[i], i == active ? "\xE2\x9C\x93" : "");
-			lv_obj_set_style_text_color(filter_checks[i], theme()->accent, 0);
+			lv_obj_set_style_text_color(filter_checks[i], theme()->accent_text, 0);
 		}
 	}
 }
@@ -1432,9 +1432,6 @@ static void cover_accent_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 
 static lv_obj_t *layout_standard_pill;
-static lv_obj_t *layout_alternative_pill;
-static lv_obj_t *layout_studio_pill;
-static lv_obj_t *layout_cards_pill;
 static lv_obj_t *layout_pulse_pill;
 
 static void layout_refresh(void) {
@@ -1443,9 +1440,6 @@ static void layout_refresh(void) {
 	}
 	player_layout_t chosen = player_layout_get();
 	settingsrow_pill_active(layout_standard_pill, chosen == PLAYER_LAYOUT_STANDARD);
-	settingsrow_pill_active(layout_alternative_pill, chosen == PLAYER_LAYOUT_ALTERNATIVE);
-	settingsrow_pill_active(layout_studio_pill, chosen == PLAYER_LAYOUT_STUDIO);
-	settingsrow_pill_active(layout_cards_pill, chosen == PLAYER_LAYOUT_CARDS);
 	settingsrow_pill_active(layout_pulse_pill, chosen == PLAYER_LAYOUT_PULSE);
 }
 
@@ -1458,7 +1452,7 @@ static void layout_pick_cb(lv_event_t *e) {
 }
 
 // ---------------------------------------------------------------------------
-// Library
+// Display (Library until R1 fork 1.5.7)
 //
 // Everything about finding the music: the Music page's tiles and Cover Flow,
 // what an artist opens on, how an album's page and a list's rows are drawn,
@@ -1472,7 +1466,7 @@ static void allow_delete_cb(lv_event_t *e) {
 
 static void build_library_page(gui_config_t *cfg) {
 	library_screen = lv_obj_create(NULL);
-	lv_obj_t *container = settingsrow_page(library_screen, cfg, "musicsettings_library");
+	lv_obj_t *container = settingsrow_page(library_screen, cfg, "musicsettings_display");
 	settingsrow_title_corner_slots(settingsrow_page_title(library_screen), cfg, 0);
 
 	// Which tiles the Music page shows, and in what order.
@@ -1563,27 +1557,18 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 	settingsrow_pills(container, "musicsettings_player_layout", &layout_pills);
 	layout_standard_pill =
 		settingsrow_pill(layout_pills, "musicsettings_layout_standard", PLAYER_LAYOUT_STANDARD, layout_pick_cb);
-	// R1 fork 1.5.6-beta1
-	layout_cards_pill =
-		settingsrow_pill(layout_pills, "musicsettings_layout_cards", PLAYER_LAYOUT_CARDS, layout_pick_cb);
 	layout_pulse_pill =
 		settingsrow_pill(layout_pills, "musicsettings_layout_pulse", PLAYER_LAYOUT_PULSE, layout_pick_cb);
-	layout_alternative_pill =
-		settingsrow_pill(layout_pills, "musicsettings_layout_alternative", PLAYER_LAYOUT_ALTERNATIVE, layout_pick_cb);
-	layout_studio_pill =
-		settingsrow_pill(layout_pills, "musicsettings_layout_studio", PLAYER_LAYOUT_STUDIO, layout_pick_cb);
 
 	layout_refresh();
 	theme_register_refresh(layout_refresh);
 
-	// Said here rather than left to be discovered: the Waveform arrangement is
-	// built out of a file on the card -- the shape of the track, the sleeve it
-	// takes its colour from, the tags in the pill -- so a radio station, a
-	// stream from a phone and an audiobook all get the standard one whatever
-	// this says. Studio asks for less and takes all of them.
+	// Said here rather than left to be discovered: the waveform is drawn from a
+	// file on the card, so a radio station, a stream from a phone and an
+	// audiobook get the standard page whatever this says.
 	option_note(container, "musicsettings_local_only_note");
 
-	// The sleeve's colour as the accent of the other two arrangements too.
+	// The sleeve's colour as the page's accent.
 	settingsrow_toggle(container, "musicsettings_cover_accent", &cover_accent_switch, cover_accent_cb);
 	option_note(container, "musicsettings_cover_accent_note");
 	if (player_cover_accent()) {
@@ -1908,7 +1893,7 @@ void musicsettings_init(gui_config_t *cfg) {
 	settingsrow_add(container, "musicsettings_scan_options", NULL, switch_screen_cb, scan_screen);
 
 	build_library_page(cfg);
-	settingsrow_add(container, "musicsettings_library", NULL, switch_screen_cb, library_screen);
+	settingsrow_add(container, "musicsettings_display", NULL, switch_screen_cb, library_screen);
 
 	build_nowplaying_page(cfg);
 	settingsrow_add(container, "musicsettings_now_playing", NULL, switch_screen_cb, nowplaying_screen);

@@ -96,9 +96,8 @@
 #define CF_SETTLE_MS 220
 #define CF_FLING_MAX_PLACES 6
 
-// The band at the bottom of the Musica page the opening pull has to start in,
-// and the travel that hands the sheet over to the finger.
-#define CF_EDGE_H 56
+// How far up the finger goes before the pull that opens the carousel is taken
+// for one.
 #define CF_EDGE_COMMIT_PX 12
 
 // The grip at the top: how far down it sits and how big a target it is.
@@ -1140,7 +1139,10 @@ static void track_clicked_cb(lv_event_t *e) {
 		player_refresh_now_playing();
 	}
 	sheet_park();
-	switch_screen(player_screen);
+	// Pulled up over the player, the player is what is under it already.
+	if (!player_sheet_is_open()) {
+		switch_screen(player_screen);
+	}
 }
 
 static bool track_fill_cb(const char *name, const char *path, const char *artist, void *user) {
@@ -1368,7 +1370,7 @@ static void back_veil_clicked_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 // The sheet
 //
-// Not a page. It comes up over the Musica grid the way the control centre comes
+// Not a page. It comes up over the play page the way the control centre comes
 // down over whatever is underneath, and by the same three calls: the gesture
 // moves it a pixel at a time, and only the last stretch after the release is
 // animated. Its buffers exist only while it is up.
@@ -1453,6 +1455,13 @@ static void remember_centre(void) {
 	config_save();
 }
 
+// Told when the sheet comes up and when it has gone.
+static void (*shown_cb)(bool up);
+
+void coverflow_set_shown_cb(void (*cb)(bool up)) { shown_cb = cb; }
+
+bool coverflow_is_up(void) { return sheet_ready; }
+
 static bool sheet_prepare(void) {
 	if (sheet_ready) {
 		return true;
@@ -1490,6 +1499,9 @@ static bool sheet_prepare(void) {
 
 	lv_obj_set_hidden(sheet, false);
 	lv_obj_move_foreground(sheet);
+	if (shown_cb) {
+		shown_cb(true);
+	}
 	// The clock, battery and volume belong over the sheet, not under it.
 	topbar_bring_to_front();
 	return true;
@@ -1520,6 +1532,9 @@ static void sheet_park(void) {
 	window_count = 0;
 	layout_base = INT32_MIN;
 	sheet_ready = false;
+	if (shown_cb) {
+		shown_cb(false);
+	}
 }
 
 static void sheet_anim_y_cb(void *obj, int32_t v) { lv_obj_set_y((lv_obj_t *)obj, v); }
@@ -1781,18 +1796,15 @@ static void bar_drag_cb(lv_event_t *e) {
 // ---------------------------------------------------------------------------
 // the pull that brings the sheet up
 //
-// There is no strip along the bottom of the Musica page: an object pinned to
-// the bottom edge would sit over the last few pixels of the two bottom tiles
-// and eat the taps that land there. The gesture lives on the grid itself
-// instead -- the object the tiles bubble their presses to -- and refuses to
-// start unless the finger went down in the bottom band. A tap is untouched
-// either way, because nothing happens until the finger has travelled upwards.
+// R1 fork 1.5.7: from the middle of the play page, the sleeve or the waveform.
+// It was the bottom edge of the Musica page, which is also where the swipe
+// home starts. Nothing happens until the finger has travelled upwards, so the
+// page's sideways swipes and its taps are untouched.
 // ---------------------------------------------------------------------------
 
 // True from the moment the upward pull is recognised until one tick after the
-// gesture's last event. The pull starts on a tile of the Musica grid, and that
-// tile gets its CLICKED all the same when the finger lifts: without this the
-// sheet comes up with a page opened behind it.
+// gesture's last event, so that whatever the finger went down on does not take
+// its lifting for a tap.
 static bool edge_committed;
 
 bool coverflow_drag_active(void) { return edge_committed; }
@@ -1804,8 +1816,8 @@ static void edge_committed_clear_cb(void *unused) {
 	edge_committed = false;
 }
 
-// A page that scrolls would take the pull from the bottom edge as a scroll of
-// its own. While a press that started in the band is being watched, the page
+// A page that scrolls would take the pull as a scroll of its own. While a
+// press is being watched, the page
 // is made unscrollable, and so is the way up to its parents, so LVGL finds
 // nothing to scroll and the pull moves the sheet alone. The page gets back
 // exactly what it had when the finger lifts, or as soon as the finger heads
@@ -1841,12 +1853,12 @@ static void edge_drag_cb(lv_event_t *e) {
 		return;
 	}
 	lv_event_code_t code = lv_event_get_code(e);
-	int band = (int)(uintptr_t)lv_event_get_user_data(e);
+	bool (*may)(void) = (bool (*)(void))lv_event_get_user_data(e);
 
 	if (code == LV_EVENT_PRESSED) {
 		page_release();
 		lv_indev_get_point(indev, &start);
-		tracking = coverflow_enabled() && !sheet_open && start.y >= band;
+		tracking = coverflow_enabled() && !sheet_open && !sheet_ready && (!may || may());
 		armed = false;
 		if (tracking) {
 			page_hold(lv_event_get_current_target(e));
@@ -1876,7 +1888,8 @@ static void edge_drag_cb(lv_event_t *e) {
 			if (dy > -CF_EDGE_COMMIT_PX || -dy <= adx) {
 				return;
 			}
-			if (!sheet_drag_begin()) {
+			// The same finger can have become another of the page's gestures since.
+			if ((may && !may()) || !sheet_drag_begin()) {
 				tracking = false;
 				page_release();
 				return;
@@ -1899,15 +1912,14 @@ static void edge_drag_cb(lv_event_t *e) {
 	}
 }
 
-void coverflow_attach_edge(lv_obj_t *grid, gui_config_t *cfg) {
-	if (!grid) {
+void coverflow_attach_pull(lv_obj_t *obj, bool (*may)(void)) {
+	if (!obj) {
 		return;
 	}
-	void *band = (void *)(uintptr_t)(cfg->screen_height - CF_EDGE_H);
-	lv_obj_add_event_cb(grid, edge_drag_cb, LV_EVENT_PRESSED, band);
-	lv_obj_add_event_cb(grid, edge_drag_cb, LV_EVENT_PRESSING, band);
-	lv_obj_add_event_cb(grid, edge_drag_cb, LV_EVENT_RELEASED, band);
-	lv_obj_add_event_cb(grid, edge_drag_cb, LV_EVENT_PRESS_LOST, band);
+	lv_obj_add_event_cb(obj, edge_drag_cb, LV_EVENT_PRESSED, (void *)may);
+	lv_obj_add_event_cb(obj, edge_drag_cb, LV_EVENT_PRESSING, (void *)may);
+	lv_obj_add_event_cb(obj, edge_drag_cb, LV_EVENT_RELEASED, (void *)may);
+	lv_obj_add_event_cb(obj, edge_drag_cb, LV_EVENT_PRESS_LOST, (void *)may);
 }
 
 // ---------------------------------------------------------------------------

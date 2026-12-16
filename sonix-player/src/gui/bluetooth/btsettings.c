@@ -522,7 +522,7 @@ static void add_row(lv_obj_t *parent, const bt_device_t *device, bool paired_sec
 	lv_obj_add_style(icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
 	if (device->connected) {
-		lv_obj_set_style_image_recolor(icon, theme()->accent, 0);
+		lv_obj_set_style_image_recolor(icon, theme()->accent_text, 0);
 	} else if (!paired_section) {
 		lv_obj_set_style_image_opa(icon, LV_OPA_60, 0);
 	}
@@ -542,7 +542,7 @@ static void add_row(lv_obj_t *parent, const bt_device_t *device, bool paired_sec
 		lv_label_set_text(state, tr("connected"));
 		lv_obj_add_style(state, &theme_style_text_dim, 0);
 		lv_obj_set_style_text_font(state, &font_ui_20, 0);
-		lv_obj_set_style_text_color(state, theme()->accent, 0);
+		lv_obj_set_style_text_color(state, theme()->accent_text, 0);
 	}
 
 	// Three dots on every known device, connected or merely paired: a tap on

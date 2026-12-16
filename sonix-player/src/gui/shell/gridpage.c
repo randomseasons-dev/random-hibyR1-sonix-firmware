@@ -45,6 +45,39 @@ static void action_cb(lv_event_t *e) {
 #define TILE_ICON_CHILD 0
 #define TILE_LABEL_CHILD 1
 
+// R1 fork 1.5.7: every picture of a page at the same height. The picture and the
+// name hang from the top of the tile, far enough down to be in the middle with
+// the longest name of the page, rather than each tile centring its own two,
+// which lifted the picture over a name of two lines.
+#define TILE_PAD 8
+#define TILE_NAME_GAP 8
+
+static void level_tiles(lv_obj_t *grid) {
+	uint32_t n = lv_obj_get_child_count(grid);
+	int32_t name_h = 0, icon_h = 0, tile_h = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_t *tile = lv_obj_get_child(grid, (int32_t)i);
+		if (lv_obj_get_child_count(tile) <= TILE_LABEL_CHILD) {
+			continue;
+		}
+		lv_obj_t *icon = lv_obj_get_child(tile, TILE_ICON_CHILD);
+		lv_obj_t *name = lv_obj_get_child(tile, TILE_LABEL_CHILD);
+		// From the styles: nothing has laid the page out yet when it is built.
+		lv_point_t size;
+		lv_text_get_size(&size, lv_label_get_text(name), lv_obj_get_style_text_font(name, 0),
+						 lv_obj_get_style_text_letter_space(name, 0), lv_obj_get_style_text_line_space(name, 0),
+						 lv_obj_get_style_width(tile, 0) - 2 * TILE_PAD, LV_TEXT_FLAG_NONE);
+		name_h = LV_MAX(name_h, size.y);
+		icon_h = LV_MAX(icon_h, lv_obj_get_style_height(icon, 0));
+		tile_h = LV_MAX(tile_h, lv_obj_get_style_height(tile, 0));
+	}
+	int32_t top = (tile_h - icon_h - TILE_NAME_GAP - name_h) / 2;
+	top = LV_MAX(top, 0);
+	for (uint32_t i = 0; i < n; i++) {
+		lv_obj_set_style_pad_top(lv_obj_get_child(grid, (int32_t)i), top, 0);
+	}
+}
+
 void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, const char *label) {
 	if (!grid || index < 0 || index >= (int)lv_obj_get_child_count(grid)) {
 		return;
@@ -59,6 +92,7 @@ void gridpage_set_tile(lv_obj_t *grid, int index, const lv_image_dsc_t *icon, co
 	if (label) {
 		lv_label_set_text(lv_obj_get_child(tile, TILE_LABEL_CHILD), tr(label));
 	}
+	level_tiles(grid);
 }
 
 static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int height) {
@@ -73,15 +107,16 @@ static void add_tile(lv_obj_t *grid, const grid_entry_t *entry, int width, int h
 	lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, LV_STATE_PRESSED);
 	lv_obj_set_style_radius(tile, TILE_RADIUS, 0);
 	lv_obj_set_style_shadow_width(tile, 0, 0);
-	lv_obj_set_style_pad_all(tile, 8, 0);
+	lv_obj_set_style_pad_all(tile, TILE_PAD, 0);
+	lv_obj_set_style_pad_bottom(tile, 0, 0);
 
 	// Presses bubble up to the grid so a swipe can start on a tile: the whole
 	// page has to be draggable, not just the gaps between the tiles.
 	lv_obj_set_event_bubble(tile, true);
 
 	lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_gap(tile, 8, 0);
+	lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_gap(tile, TILE_NAME_GAP, 0);
 	lv_obj_set_scrollable(tile, false);
 
 	// The tile artwork keeps its own colours, so unlike the interface glyphs it
@@ -128,6 +163,7 @@ void gridpage_set_entries(lv_obj_t *grid, gui_config_t *cfg, const grid_entry_t 
 	for (int i = 0; i < count; i++) {
 		add_tile(grid, &entries[i], tile_w, tile_h);
 	}
+	level_tiles(grid);
 }
 
 lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t *entries, int count, int columns,
@@ -154,6 +190,7 @@ lv_obj_t *gridpage_build(lv_obj_t *screen, gui_config_t *cfg, const grid_entry_t
 	lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START);
 
 	gridpage_set_entries(grid, cfg, entries, count, columns, rows, clear_corner_buttons);
+	iconpacks_on_grid_painted(level_tiles);
 	iconpacks_register_grid(grid); // R1 fork 1.5.4: repainted when the pack changes
 
 	// The player can be pulled in from any tiled page.
@@ -175,9 +212,8 @@ void gridpage_set_scrolling(lv_obj_t *grid) {
 	lv_obj_set_scrollable(grid, true);
 	lv_obj_set_scroll_dir(grid, LV_DIR_VER);
 	lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_ACTIVE);
-	// No give past either end, so the page does not bounce under a pull from
-	// the bottom edge, which belongs to the album carousel
-	// (coverflow_attach_edge).
+	// No give past either end, so the page does not bounce under the swipe home
+	// from the bottom edge.
 	lv_obj_set_scroll_elastic(grid, false);
 }
 

@@ -255,6 +255,22 @@ static void clock_timer_cb(lv_timer_t *timer) {
 // pixels, so the swap is the careful part: LVGL keeps drawing from the buffer
 // it was given, and freeing the old one while it is still the widget's source
 // is a use-after-free at the next redraw. Off the screen first, then free.
+static lv_obj_t *way_out; // the chevron at the foot
+
+// The type on the strip, from the strip itself: it is darkened or washed light
+// as the theme was when it was made (R1 fork 1.5.7; it was always white).
+static void ink_for(const lv_image_dsc_t *strip) {
+	bool light = false;
+	if (strip) {
+		cover_backdrop_hardest(strip, &light);
+	}
+	lv_color_t ink = light ? lv_color_make(40, 39, 37) : lv_color_white();
+	lv_obj_set_style_text_color(title_label, ink, 0);
+	lv_obj_set_style_text_color(artist_label, light ? lv_color_make(64, 62, 59) : lv_color_make(210, 210, 210), 0);
+	lv_obj_set_style_text_color(clock_label, ink, 0);
+	lv_obj_set_style_image_recolor(way_out, ink, 0);
+}
+
 static void promote_next(void) {
 	if (!next_ready) {
 		return;
@@ -295,11 +311,13 @@ static void draw_from_folder(void) {
 
 	if (image_strip.pixels) {
 		lv_obj_set_style_bg_image_src(info_strip, &image_strip.dsc, 0);
+		ink_for(&image_strip.dsc);
 		lv_obj_set_style_bg_opa(info_strip, LV_OPA_TRANSP, 0);
 	} else {
 		lv_obj_set_style_bg_image_src(info_strip, NULL, 0);
 		lv_obj_set_style_bg_color(info_strip, lv_color_black(), 0);
 		lv_obj_set_style_bg_opa(info_strip, LV_OPA_60, 0);
+		ink_for(NULL);
 	}
 }
 
@@ -380,12 +398,14 @@ static void refresh_content(void) {
 
 	if (backdrop) {
 		lv_obj_set_style_bg_image_src(info_strip, backdrop, 0);
+		ink_for(backdrop);
 		lv_obj_set_style_bg_opa(info_strip, LV_OPA_TRANSP, 0);
 	} else {
 		// No artwork at all: a plain dark strip carries the text instead.
 		lv_obj_set_style_bg_image_src(info_strip, NULL, 0);
 		lv_obj_set_style_bg_color(info_strip, lv_color_black(), 0);
 		lv_obj_set_style_bg_opa(info_strip, LV_OPA_60, 0);
+		ink_for(NULL);
 	}
 
 	refresh_clock();
@@ -648,8 +668,7 @@ void screensaver_init(gui_config_t *cfg) {
 	lv_obj_set_flex_flow(info_strip, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(info_strip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-	// The blurred backdrop is always the dark treatment, so the text on it is
-	// light in both themes.
+	// Coloured for the strip that is up by ink_for().
 	title_label = lv_label_create(info_strip);
 	lv_obj_set_width(title_label, lv_pct(100));
 	lv_obj_set_style_text_font(title_label, &font_ui_28, 0);
@@ -684,6 +703,7 @@ void screensaver_init(gui_config_t *cfg) {
 	lv_obj_set_scrollable(chevron_btn, false);
 
 	lv_obj_t *chevron = lv_image_create(chevron_btn);
+	way_out = chevron;
 	lv_image_set_src(chevron, &icon_chevron_up);
 	lv_obj_set_style_image_recolor(chevron, lv_color_white(), 0);
 	lv_obj_set_style_image_recolor_opa(chevron, LV_OPA_COVER, 0);

@@ -324,9 +324,16 @@ static void toggle_changed_cb(lv_event_t *e) {
 // here runs it inside the confirmation dialog's own handler, and the screen
 // change is then undone as the dialog finishes closing over it, which makes
 // confirming a no-op.
+static bool leave_to_home; // asked by the swipe home, not by the chevron
+
 static void leave_async(void *user) {
 	(void)user;
-	back_btn_cb(NULL); // the guard lets it through now
+	// The guard lets either through now.
+	if (leave_to_home) {
+		switcher_go_home();
+	} else {
+		back_btn_cb(NULL);
+	}
 	leaving = false;
 }
 
@@ -346,6 +353,7 @@ static bool back_guard(void) {
 		return false;
 	}
 
+	leave_to_home = switcher_is_going_home();
 	confirm_show("wifitransfer_leave_transfer", "wifitransfer_off_confirm_note", "wifitransfer_turn_off",
 				 confirm_leave_cb, NULL);
 	return true;
@@ -469,7 +477,7 @@ static void wifi_row_cb(lv_event_t *e) {
 // accent changed afterwards would otherwise stay stale until reboot.
 static void refresh_accent(void) {
 	if (url_label) {
-		lv_obj_set_style_text_color(url_label, theme()->accent, 0);
+		lv_obj_set_style_text_color(url_label, theme()->accent_text, 0);
 	}
 }
 
@@ -496,7 +504,7 @@ void wifitransfer_page_init(gui_config_t *cfg) {
 	lv_label_set_long_mode(url_label, LV_LABEL_LONG_WRAP);
 	lv_obj_add_style(url_label, &theme_style_text, 0);
 	lv_obj_set_style_text_font(url_label, &font_ui_32, 0);
-	lv_obj_set_style_text_color(url_label, theme()->accent, 0);
+	lv_obj_set_style_text_color(url_label, theme()->accent_text, 0);
 	lv_obj_set_style_text_align(url_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_pad_ver(url_label, 16, 0);
 
@@ -543,6 +551,7 @@ void wifitransfer_page_init(gui_config_t *cfg) {
 	// for a server should not be left by a gesture that can happen while
 	// scrolling. The chevron is the way out, and it asks first.
 	switcher_set_back_guard(wifitransfer_screen, back_guard);
+	switcher_back_guard_asks(wifitransfer_screen); // R1 fork 1.5.7: the swipe home asks too
 
 	theme_register_refresh(refresh_accent);
 

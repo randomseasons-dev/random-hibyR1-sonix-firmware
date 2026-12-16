@@ -59,9 +59,9 @@ Everything this firmware can do on the **HiBy R1**.
 ## Now Playing
 
 - The cover fills the top of the screen, with the same picture blurred behind the controls.
-- **Five layouts** - Standard, Cards (swipe the cover up or down to change song), Waveform (bars that move with the song under the cover), Wave bar (the progress bar becomes the waveform of the track) and Alternative.
+- **Two layouts** - Standard, and Waveform (a spiky waveform that moves with the song and fills the page).
 - **Cover colour** - the buttons and the bar take the main colour of the cover.
-- **Cover Flow** - swipe up from the bottom edge of the Music page to flip through your albums.
+- **Cover Flow** - swipe up from the middle of the play page to flip through your albums.
 - **Queue**, **Details** (format, bitrate, length, size, ReplayGain and more) and **Show album** from the menu.
 - **Chapters** and **speed** when an audiobook or a podcast is playing.
 

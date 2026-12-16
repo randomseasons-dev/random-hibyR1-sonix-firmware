@@ -278,8 +278,8 @@ bool quickpanel_is_open(void) { return panel_open; }
 // ---------------------------------------------------------------------------
 
 static void refresh_repeat_icon(void) {
-	lv_color_t active = theme()->accent;
-	lv_color_t inactive = lv_color_make(128, 128, 128);
+	lv_color_t active = theme_readable(theme()->accent, theme()->surface, THEME_READ_ICON);
+	lv_color_t inactive = theme()->text_secondary;
 	const lv_image_dsc_t *glyph;
 	lv_color_t color;
 
@@ -427,10 +427,11 @@ static void refresh_now_playing_card(void) {
 
 	// Accent glyph on a disc that is white under the dark theme and the quiet
 	// dark circle under the light one, where white would vanish into the card.
-	lv_obj_set_style_image_recolor(np_play_icon, theme()->accent, 0);
+	lv_color_t disc = theme()->dark ? lv_color_white() : theme()->surface_pressed;
+	lv_obj_set_style_image_recolor(np_play_icon, theme_readable(theme()->accent, disc, THEME_READ_ICON), 0);
 	lv_obj_set_style_image_recolor_opa(np_play_icon, LV_OPA_COVER, 0);
 	if (np_play_btn) {
-		lv_obj_set_style_bg_color(np_play_btn, theme()->dark ? lv_color_white() : theme()->surface_pressed, 0);
+		lv_obj_set_style_bg_color(np_play_btn, disc, 0);
 	}
 
 	// On a radio the star is about the station and lives in the radio database:
@@ -465,7 +466,10 @@ static void refresh_now_playing_card(void) {
 		fav = state.current_file[0] && library_fav_contains(state.current_file);
 	}
 	lv_image_set_src(np_star_icon, fav ? &icon_star_filled : &icon_star);
-	lv_obj_set_style_image_recolor(np_star_icon, fav ? lv_color_make(246, 211, 45) : lv_color_make(150, 150, 150), 0);
+	lv_obj_set_style_image_recolor(np_star_icon,
+								   fav ? theme_readable(lv_color_make(246, 211, 45), theme()->surface, THEME_READ_ICON)
+									   : theme()->text_secondary,
+								   0);
 	lv_obj_set_style_image_recolor_opa(np_star_icon, LV_OPA_COVER, 0);
 
 	refresh_repeat_icon();
@@ -656,9 +660,11 @@ static cover_image_t bg_pic;
 static unsigned bg_shown_generation;
 static unsigned bg_asked_generation;
 static bool bg_asked_any;
+static bool bg_shown_dark, bg_asked_dark; // the theme's side it was made for
 
 typedef struct {
 	unsigned generation;
+	bool dark;
 	int w, h;
 	cover_image_t src;
 	cover_image_t out;
@@ -685,13 +691,14 @@ static void bg_arrived(void *user) {
 	qp_bg_job_t *job = user;
 	unsigned now = 0;
 	player_current_cover(&now);
-	if (job->generation == now && job->out.pixels) {
+	if (job->generation == now && job->dark == theme()->dark && job->out.pixels) {
 		lv_image_set_src(bg_image, NULL);
 		cover_free(&bg_pic);
 		bg_pic = job->out;
 		bg_pic.dsc.data = bg_pic.pixels; // struct moved, buffer didn't
 		lv_image_set_src(bg_image, &bg_pic.dsc);
 		bg_shown_generation = job->generation;
+		bg_shown_dark = job->dark;
 		bg_show(true);
 	} else {
 		cover_free(&job->out);
@@ -727,13 +734,14 @@ static void bg_refresh(void) {
 		cover_free(&bg_pic);
 		return;
 	}
-	if (bg_pic.pixels && bg_shown_generation == generation) {
+	bool dark = theme()->dark;
+	if (bg_pic.pixels && bg_shown_generation == generation && bg_shown_dark == dark) {
 		bg_show(true);
 		return;
 	}
 	// Another song's blur is not shown under this one while it is made.
 	bg_show(false);
-	if (bg_asked_any && bg_asked_generation == generation) {
+	if (bg_asked_any && bg_asked_generation == generation && bg_asked_dark == dark) {
 		return; // already being made
 	}
 
@@ -751,6 +759,7 @@ static void bg_refresh(void) {
 	memcpy(job->src.pixels, cover->pixels, size);
 	job->src.dsc.data = job->src.pixels;
 	job->generation = generation;
+	job->dark = dark;
 	job->w = (int)lv_obj_get_width(panel);
 	job->h = panel_h;
 
@@ -758,6 +767,7 @@ static void bg_refresh(void) {
 	if (pthread_create(&thread, NULL, bg_worker, job) == 0) {
 		pthread_detach(thread);
 		bg_asked_generation = generation;
+		bg_asked_dark = dark;
 		bg_asked_any = true;
 	} else {
 		cover_free(&job->src);

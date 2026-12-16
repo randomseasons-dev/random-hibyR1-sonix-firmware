@@ -125,7 +125,7 @@ void popover_show(lv_obj_t *anchor, const popover_item_t *items, int count) {
 
 			lv_obj_t *check = lv_image_create(row);
 			lv_image_set_src(check, &icon_check);
-			lv_obj_set_style_image_recolor(check, theme()->accent, 0);
+			lv_obj_set_style_image_recolor(check, theme()->accent_text, 0);
 			lv_obj_set_style_image_recolor_opa(check, LV_OPA_COVER, 0);
 		} else {
 			lv_obj_set_width(label, lv_pct(100));

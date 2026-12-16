@@ -14,7 +14,6 @@
 #include "src/system/decode/sndfile.h"
 
 #define CHUNK_FRAMES 4096
-// As in waveform.c, where the reasons are.
 #define QUIET_MS 3000
 #define QUIET_POLL_US (250 * 1000)
 #define DROP_STEP (1024L * 1024L)
@@ -199,7 +198,7 @@ static uint8_t pack_level(uint64_t power, uint32_t count) {
 static int build(const char *path, uint8_t *levels, place_t *out) {
 	decode_format_t format = decode_detect_format(path);
 	if (format == DECODE_FORMAT_UNKNOWN && sndfile_available()) {
-		format = DECODE_FORMAT_SNDFILE; // a plain WAV, as in waveform.c
+		format = DECODE_FORMAT_SNDFILE; // a plain WAV
 	}
 	decoder_t *dec = format == DECODE_FORMAT_UNKNOWN ? NULL : decoder_open(path, format);
 	if (!dec) {
@@ -232,7 +231,7 @@ static int build(const char *path, uint8_t *levels, place_t *out) {
 	out->step_us = (uint32_t)(step * 1000000u / (uint64_t)rate);
 	memset(out->top, 0, sizeof(out->top));
 
-	// The file's pages are handed back behind the read (see waveform.c).
+	// The file's pages are handed back behind the read.
 	char file[600];
 	double begin = 0.0, end = 1.0;
 	int fd = -1;

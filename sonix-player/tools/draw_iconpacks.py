@@ -26,7 +26,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 OUT_C = os.path.join(REPO, "src", "gui", "shell", "iconpacks.c")
 SS = 4
-SIZE = 112  # one size for every page; the tile keeps the Line icon's box
+SIZE = 112       # the Minimal pictures
+TILE_SIZE = 128  # the Tiles ones (1.5.7: larger); a multiple of 4, for the dither
 
 
 NOTHING = "nothing"  # a colour that leaves what is there
@@ -123,8 +124,9 @@ def bbox(a):
 
 
 def shrink(a):
-    """4x premultiplied picture down to SIZE."""
-    return a.reshape(SIZE, SS, SIZE, SS, -1).mean(axis=(1, 3))
+    """4x premultiplied picture down to its real size."""
+    n = a.shape[0] // SS
+    return a.reshape(n, SS, n, SS, -1).mean(axis=(1, 3))
 
 
 # ---------------------------------------------------------------------------
@@ -455,9 +457,9 @@ MAX_ZOOM = 1.45  # a small symbol is not blown up past this
 STROKE = 4.5
 
 
-def fit(fn, full=FIT, biggest=MAX_ZOOM, stroke=3.8):
+def fit(fn, full=FIT, biggest=MAX_ZOOM, stroke=3.8, size=SIZE):
     """Zoom and centre that make the symbol fill `full` of the picture."""
-    px = SIZE * SS
+    px = size * SS
     white = (255, 255, 255, 255)
     pen = Pen(px, white, white, stroke)
     fn(pen)
@@ -490,11 +492,57 @@ def blur(mask, radius):
     return np.asarray(im.filter(ImageFilter.GaussianBlur(radius))) / 255.0
 
 
+# Tiles symbols (1.5.7). Centred between their weight and the smallest circle
+# round them, so a note does not lean to one side, and as large as each other to
+# the eye: EVEN is the mean of the farthest point and the half width, FILL what no
+# point goes beyond, both as a share of the button's radius.
+DISC = 0.462  # the button's radius, as a share of the picture
+EVEN, FILL, TILE_ZOOM, TILE_STROKE = 0.705, 0.80, 1.12, 5.2
+# The R1's screen shows colours stronger than a computer's: 80 % of the colour.
+TILE_COLOUR = 0.80
+
+
+def soften(c):
+    grey = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+    return tuple(int(round(grey + (v - grey) * TILE_COLOUR)) for v in c)
+
+
+def enclosing_centre(pts):
+    c = pts.mean(0)
+    for i in range(1, 900):
+        d = np.hypot(*(pts - c).T)
+        c = c + (pts[d.argmax()] - c) / (i + 1)
+    return c
+
+
+def balanced(fn):
+    """Zoom and centre of a symbol on its button."""
+    px = TILE_SIZE * SS
+    white = (255, 255, 255, 255)
+    zoom, x, y = fit(fn, 54.0, 0.80, 5.0, TILE_SIZE)
+    for _ in range(4):
+        pen = Pen(px, white, white, TILE_STROKE, zoom, x, y)
+        fn(pen)
+        a = pen.a[..., 3]
+        ys, xs = np.nonzero(a > 0.5)
+        m = a[ys, xs]
+        weight = np.array([(xs * m).sum(), (ys * m).sum()]) / m.sum() * 100 / px - 50
+        edge = np.concatenate([np.stack([xs[ys == v][[0, -1]], [v, v]], 1) for v in np.unique(ys)]) * 100.0 / px - 50
+        mid = (weight + enclosing_centre(edge)) / 2
+        x += mid[0] / zoom
+        y += mid[1] / zoom
+        far = np.hypot(*(edge - mid).T).max() / (DISC * 100)
+        half = np.abs(edge - mid).max() / (DISC * 100)
+        zoom = min(zoom * min(EVEN * 2 / (far + half), FILL / far), TILE_ZOOM)
+    return zoom, x, y
+
+
 def tile_image(fn, base):
-    """A round button: premultiplied 0..1, SIZE x SIZE."""
-    px = SIZE * SS
+    """A round button: premultiplied 0..1, TILE_SIZE x TILE_SIZE."""
+    base = soften(base)
+    px = TILE_SIZE * SS
     yy, xx = np.mgrid[0:px, 0:px] + 0.5
-    r = px * 0.462
+    r = px * DISC
     cx, cy = px / 2, px * 0.482
     disc = np.clip(r + 0.5 - np.hypot(xx - cx, yy - cy), 0, 1)
     # The gradient: lit from the upper left, about a tenth either way.
@@ -505,10 +553,10 @@ def tile_image(fn, base):
     ring = np.clip(1 - np.abs(r - 1.5 * SS - np.hypot(xx - cx, yy - cy)) / (1.2 * SS), 0, 1)[..., None]
     body = body + (1 - body) * ring * 0.20 * (1 - t)
 
-    zoom, gx, gy = fit(fn, 54.0, 0.80, 5.0)
+    zoom, gx, gy = balanced(fn)
     white = (255, 251, 244, 255)
     soft = tuple(int(round(white[i] * 0.74 + base[i] * 0.26)) for i in range(3)) + (255,)
-    pen = Pen(px, white, soft, 4.7, zoom, gx, gy)
+    pen = Pen(px, white, soft, TILE_STROKE, zoom, gx, gy)
     fn(pen)
     sym = np.roll(pen.a, int(round(cy - px / 2)), axis=0)
     shade = np.roll(blur(sym[..., 3], SS * 1.6), int(SS * 1.2), axis=0)[..., None]
@@ -536,7 +584,7 @@ def rgb565a8(a):
     colours are dithered: so small a gradient would show steps in 565."""
     al = a[..., 3:]
     rgb = np.clip(np.where(al > 0, a[..., :3] / np.maximum(al, 1e-6), 0), 0, 1)
-    d = (np.tile(BAYER, (SIZE // 4, SIZE // 4)) + 0.5) / 16
+    d = (np.tile(BAYER, (a.shape[0] // 4, a.shape[1] // 4)) + 0.5) / 16
     r, g, b = (np.minimum(np.floor(rgb[..., i] * m + d), m).astype(np.uint16) for i, m in enumerate((31, 63, 31)))
     v = ((r << 11) | (g << 5) | b).astype("<u2")
     return v.tobytes() + np.rint(al * 255).astype(np.uint8).tobytes()
@@ -550,10 +598,10 @@ def c_bytes(name, data):
     return "\n".join(lines)
 
 
-def c_dsc(name, data_name, cf, stride):
+def c_dsc(name, data_name, cf, stride, size=SIZE):
     return ("static const lv_image_dsc_t %s = {\n"
             "\t.header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = %s, .w = %d, .h = %d, .stride = %d},\n"
-            "\t.data_size = sizeof(%s),\n\t.data = %s,\n};" % (name, cf, SIZE, SIZE, stride, data_name, data_name))
+            "\t.data_size = sizeof(%s),\n\t.data = %s,\n};" % (name, cf, size, size, stride, data_name, data_name))
 
 
 def main():
@@ -582,7 +630,7 @@ def main():
         parts.append(c_bytes("min_acc_%s_data" % short, acc.tobytes()))
         parts.append(c_dsc("min_acc_%s" % short, "min_acc_%s_data" % short, "LV_COLOR_FORMAT_A8", SIZE))
         parts.append(c_bytes("tile_%s_data" % short, rgb565a8(tile)))
-        parts.append(c_dsc("tile_%s" % short, "tile_%s_data" % short, "LV_COLOR_FORMAT_RGB565A8", SIZE * 2))
+        parts.append(c_dsc("tile_%s" % short, "tile_%s_data" % short, "LV_COLOR_FORMAT_RGB565A8", TILE_SIZE * 2, TILE_SIZE))
         table.append((name, short))
         if preview:
             sheets.append((ink, acc, tile))
@@ -633,7 +681,7 @@ def main():
         for label, paper, ink, accent in (("light", (245, 243, 240), (40, 40, 42), (214, 120, 60)),
                                           ("sepia", (238, 227, 207), (72, 56, 38), (196, 120, 60)),
                                           ("dark", (18, 18, 20), (236, 236, 238), (230, 140, 70))):
-            sheet = Image.new("RGB", (cols * 130, rows_n * 2 * 130 + 20), paper)
+            sheet = Image.new("RGB", (cols * 130 + 10, rows_n * 2 * 130 + 40), paper)
             for i, (mi, ma, tile) in enumerate(sheets):
                 x = (i % cols) * 130 + 9
                 y = (i // cols) * 130 + 9

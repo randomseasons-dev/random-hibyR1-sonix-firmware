@@ -3,8 +3,37 @@
 #include "src/system/device/bootlogo.h"
 #include "src/system/core/config.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+// How much light a colour gives, 0 to 1, as the eye weighs it.
+static float light_of(lv_color_t c) {
+	float r = powf((float)c.red / 255.0f, 2.2f);
+	float g = powf((float)c.green / 255.0f, 2.2f);
+	float b = powf((float)c.blue / 255.0f, 2.2f);
+	return 0.2126f * r + 0.7152f * g + 0.0722f * b;
+}
+
+static float contrast_of(float a, float b) {
+	return a > b ? (a + 0.05f) / (b + 0.05f) : (b + 0.05f) / (a + 0.05f);
+}
+
+lv_color_t theme_readable(lv_color_t color, lv_color_t bg, int tenths) {
+	float behind = light_of(bg);
+	float wanted = (float)tenths / 10.0f;
+	// The side with more room: black and white are equally far from 0.18.
+	lv_color_t end = behind > 0.18f ? lv_color_black() : lv_color_white();
+	lv_color_t out = color;
+	for (int step = 1; step <= 16 && contrast_of(light_of(out), behind) < wanted; step++) {
+		out = lv_color_mix(end, color, (uint8_t)LV_MIN(step * 16, 255));
+	}
+	return out;
+}
+
+lv_color_t theme_ink_on(lv_color_t bg) {
+	return contrast_of(1.0f, light_of(bg)) >= (float)THEME_READ_ICON / 10.0f ? lv_color_white() : lv_color_hex(0x1A1A1A);
+}
 
 lv_style_t theme_style_screen;
 lv_style_t theme_style_panel;
@@ -30,7 +59,7 @@ static theme_palette_t palette_dark = {
 	.panel = LV_COLOR_MAKE(28, 27, 26),
 	.cover_bg = LV_COLOR_MAKE(28, 27, 26),
 	.text_primary = LV_COLOR_MAKE(236, 234, 230),
-	.text_secondary = LV_COLOR_MAKE(156, 153, 148),
+	.text_secondary = LV_COLOR_MAKE(168, 165, 160),
 	.accent = LV_COLOR_MAKE(53, 132, 228),
 	.dark = true,
 };
@@ -49,7 +78,7 @@ static theme_palette_t palette_light = {
 	.panel = LV_COLOR_MAKE(246, 245, 243),
 	.cover_bg = LV_COLOR_MAKE(222, 220, 216),
 	.text_primary = LV_COLOR_MAKE(60, 59, 57),
-	.text_secondary = LV_COLOR_MAKE(126, 123, 119),
+	.text_secondary = LV_COLOR_MAKE(100, 97, 93), // R1 fork 1.5.7: was 126, too pale to read
 	.accent = LV_COLOR_MAKE(53, 132, 228),
 	.dark = false,
 };
@@ -112,7 +141,7 @@ static theme_palette_t palette_named[THEME_PALETTE_COUNT] = {
 			.panel = LV_COLOR_MAKE(250, 243, 229),
 			.cover_bg = LV_COLOR_MAKE(228, 215, 192),
 			.text_primary = LV_COLOR_MAKE(72, 56, 38),
-			.text_secondary = LV_COLOR_MAKE(128, 107, 82),
+			.text_secondary = LV_COLOR_MAKE(108, 88, 64), // R1 fork 1.5.7: was 128, 107, 82
 			// R1 fork 1.5.3: green accent (was rust 160,82,45), Sepia being the
 			// default theme now.
 			.accent = LV_COLOR_MAKE(56, 142, 60),
@@ -154,7 +183,7 @@ static const lv_color_t ACCENT_COLORS[THEME_ACCENT_COUNT] = {
 	// the small things (buttons, progress, switches) without shouting.
 	LV_COLOR_MAKE(74, 128, 196),  // blue
 	LV_COLOR_MAKE(214, 104, 72),  // orange: a soft terracotta-coral
-	LV_COLOR_MAKE(206, 158, 56),  // yellow: mustard
+	LV_COLOR_MAKE(184, 136, 40),  // yellow: mustard, deep enough for white on it
 	LV_COLOR_MAKE(72, 150, 108),  // green: sage-leaf
 	LV_COLOR_MAKE(134, 98, 170),  // purple
 	LV_COLOR_MAKE(200, 98, 132),  // pink: rose
@@ -239,6 +268,9 @@ static void rebuild_active(void) {
 	base->fill = base->accent;
 	base->toggle = base->accent;
 	base->select = base->accent;
+	// In a dark theme the cards are the brighter of the two, in a light one the
+	// page is the darker: what reads there reads on the other as well.
+	base->accent_text = theme_readable(base->accent, base->dark ? base->surface : base->screen_bg, THEME_READ_TEXT);
 
 	if (!dynamic_tint) {
 		active = base;

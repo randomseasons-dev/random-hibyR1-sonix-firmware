@@ -120,7 +120,7 @@ static lv_obj_t *icon_badge(lv_obj_t *parent, const lv_image_dsc_t *icon, int si
 	lv_obj_set_scrollable(circle, false);
 	lv_obj_t *img = lv_image_create(circle);
 	lv_image_set_src(img, icon);
-	lv_obj_set_style_image_recolor(img, theme()->accent, 0);
+	lv_obj_set_style_image_recolor(img, theme()->accent_text, 0);
 	lv_obj_set_style_image_recolor_opa(img, LV_OPA_COVER, 0);
 	lv_obj_center(img);
 	return circle;
@@ -171,7 +171,7 @@ static void totals_card(void) {
 	char line[64];
 	format_time(seconds, line, sizeof(line));
 	lv_obj_t *big = text(words, line, &font_ui_36_bold, false);
-	lv_obj_set_style_text_color(big, theme()->accent, 0);
+	lv_obj_set_style_text_color(big, theme()->accent_text, 0);
 
 	lv_obj_t *row = box(c);
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -220,7 +220,7 @@ static lv_obj_t *item_row(lv_obj_t *parent, const char *name, const char *count,
 	lv_obj_set_width(label, lv_pct(68));
 	lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
 	lv_obj_t *n = text(line, count, &font_ui_22_bold, false);
-	lv_obj_set_style_text_color(n, theme()->accent, 0);
+	lv_obj_set_style_text_color(n, theme()->accent_text, 0);
 	lv_obj_align(n, LV_ALIGN_RIGHT_MID, 0, 0);
 
 	share_bar(right, value, most);
@@ -421,12 +421,12 @@ static void build_period_button(void) {
 
 	lv_obj_t *chevron = lv_image_create(btn);
 	lv_image_set_src(chevron, &icon_chevron_down);
-	lv_obj_set_style_image_recolor(chevron, theme()->accent, 0);
+	lv_obj_set_style_image_recolor(chevron, theme()->accent_text, 0);
 	lv_obj_set_style_image_recolor_opa(chevron, LV_OPA_COVER, 0);
 	lv_obj_align(chevron, LV_ALIGN_RIGHT_MID, 0, 0);
 
 	period_value = text(btn, "", &font_ui_24_bold, false);
-	lv_obj_set_style_text_color(period_value, theme()->accent, 0);
+	lv_obj_set_style_text_color(period_value, theme()->accent_text, 0);
 	lv_obj_align(period_value, LV_ALIGN_RIGHT_MID, -40, 0);
 	period_label_draw();
 }

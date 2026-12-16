@@ -85,11 +85,12 @@
 #define FLICK_OPEN_PX 24
 
 // Over the player's artwork the bar blurs whatever is drawn under it, as it is
-// drawn, and darkens it towards black about as far as the block behind the
-// player's controls (BACKDROP_BRIGHTNESS_PCT in cover.c), so the white type
-// reads on any picture.
+// drawn, and moves it towards black in a dark theme, towards white in a light
+// one, about as far as the block behind the player's controls
+// (BACKDROP_DARK_PCT in cover.c), so the type reads on any picture.
 #define OVER_ART_BLUR_RADIUS 24
-#define OVER_ART_DIM_OPA 148
+#define OVER_ART_DIM_OPA 160
+#define OVER_ART_WASH_OPA 186
 
 static lv_obj_t *top_bar;
 static lv_obj_t *bat_widget;
@@ -150,12 +151,14 @@ static lv_style_t tint_icon_style;
 // The battery shell's colour: the ink, or the theme's, and quieter when the
 // level is not known.
 // Up over the player's artwork (topbar_set_over_artwork): white on the
-// picture, whatever the theme or the page underneath says.
+// picture in a dark theme, the theme's ink in a light one.
 static bool over_art;
+
+static lv_color_t over_art_ink(void) { return theme()->dark ? lv_color_white() : theme()->text_primary; }
 
 static lv_color_t shell_color(bool known) {
 	if (over_art) {
-		return known ? lv_color_white() : lv_color_make(200, 200, 200);
+		return known ? over_art_ink() : theme()->dark ? lv_color_make(200, 200, 200) : theme()->text_secondary;
 	}
 	if (tint_active) {
 		return known ? tint_ink : lv_color_mix(tint_ink, tint_bg, 140);
@@ -354,7 +357,7 @@ static void refresh_headphone_icon(void) {
 	lv_obj_set_hidden(hp_icon, false);
 	if (state == JACK_BALANCED) {
 		// Gold marks the balanced output.
-		lv_obj_set_style_image_recolor(hp_icon, lv_color_make(212, 175, 55), 0);
+		lv_obj_set_style_image_recolor(hp_icon, theme_readable(lv_color_make(212, 175, 55), theme()->panel, THEME_READ_ICON), 0);
 		lv_obj_set_style_image_recolor_opa(hp_icon, LV_OPA_COVER, 0);
 	} else {
 		// The single-ended jack keeps the theme's icon colour.
@@ -1326,8 +1329,8 @@ static void tint_apply(void) {
 // The blur and the dimming behind the bar, or neither.
 static void over_art_backdrop(bool blur) {
 	if (blur) {
-		lv_obj_set_style_bg_color(top_bar, lv_color_black(), 0);
-		lv_obj_set_style_bg_opa(top_bar, OVER_ART_DIM_OPA, 0);
+		lv_obj_set_style_bg_color(top_bar, theme()->dark ? lv_color_black() : lv_color_white(), 0);
+		lv_obj_set_style_bg_opa(top_bar, theme()->dark ? OVER_ART_DIM_OPA : OVER_ART_WASH_OPA, 0);
 		lv_obj_set_style_blur_radius(top_bar, OVER_ART_BLUR_RADIUS, 0);
 		lv_obj_set_style_blur_backdrop(top_bar, true, 0);
 		lv_obj_set_style_blur_quality(top_bar, LV_BLUR_QUALITY_SPEED, 0);
@@ -1346,8 +1349,8 @@ void topbar_set_over_artwork(bool on, bool blur) {
 	if (on) {
 		over_art = true;
 		over_art_backdrop(blur);
-		lv_style_set_text_color(&tint_text_style, lv_color_white());
-		lv_style_set_image_recolor(&tint_icon_style, lv_color_white());
+		lv_style_set_text_color(&tint_text_style, over_art_ink());
+		lv_style_set_image_recolor(&tint_icon_style, over_art_ink());
 		lv_style_set_image_recolor_opa(&tint_icon_style, LV_OPA_COVER);
 		lv_obj_report_style_change(&tint_text_style);
 		lv_obj_report_style_change(&tint_icon_style);

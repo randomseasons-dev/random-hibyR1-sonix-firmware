@@ -2424,7 +2424,7 @@ static void turn_row(lv_obj_t *parent, int index, const lv_image_dsc_t *icon, co
 
 	lv_obj_t *tick = lv_image_create(row);
 	lv_image_set_src(tick, &icon_check);
-	lv_obj_set_style_image_recolor(tick, theme()->accent, 0);
+	lv_obj_set_style_image_recolor(tick, theme()->accent_text, 0);
 	lv_obj_set_style_image_recolor_opa(tick, LV_OPA_COVER, 0);
 
 	turn_rows[index] = row;

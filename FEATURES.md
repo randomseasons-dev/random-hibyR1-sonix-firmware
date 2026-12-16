@@ -188,7 +188,7 @@ Everything this firmware can do on the **HiBy R1**.
 
 ## Screen and appearance
 
-- **Dark and light theme**, accent colours, and a **dynamic tint** that colours the whole interface with the accent.
+- **Light, Dark and Sepia themes** with a choice of accent colours, and two icon sets: Minimal and Tiles.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
 - **Brightness** down to 1%, **screen-off time**, and **rotate the screen** by 180°.
 - **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.

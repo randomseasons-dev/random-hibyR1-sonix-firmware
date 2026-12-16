@@ -155,7 +155,9 @@ static void poll_cb(lv_timer_t *t) {
 }
 
 static void open_cb(lv_event_t *e) {
-	(void)e;
+	if (lv_event_get_target(e) != lv_event_get_current_target(e)) {
+		return; // a button's own tap, bubbling up for the swipe's sake
+	}
 	player_sheet_open(true);
 }
 
@@ -191,6 +193,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const lv_image_dsc_t *glyph, lv_e
 	lv_obj_set_ext_click_area(btn, 8);
 	lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_event_bubble(btn, true);
 	lv_obj_t *icon = lv_image_create(btn);
 	lv_image_set_src(icon, glyph);
 	lv_obj_set_style_image_recolor_opa(icon, LV_OPA_COVER, 0);
@@ -212,6 +215,7 @@ void homebox_init(lv_obj_t *screen, int top) {
 	lv_obj_set_scrollable(box, false);
 	lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_add_event_cb(box, open_cb, LV_EVENT_CLICKED, NULL);
+	player_sheet_attach_drag(box, true); // the swipe works from here too
 
 	cover_obj = lv_image_create(box);
 	lv_obj_set_size(cover_obj, COVER_SIZE, COVER_SIZE);
@@ -253,6 +257,8 @@ void homebox_init(lv_obj_t *screen, int top) {
 	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
 	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 	lv_obj_set_scrollable(row, false);
+	lv_obj_set_clickable(row, false); // between the buttons it is the box
+	lv_obj_set_event_bubble(row, true);
 
 	make_button(row, &icon_skip_back_large, prev_cb, &prev_icon);
 	play_btn = make_button(row, &icon_play_large, play_cb, &play_icon);

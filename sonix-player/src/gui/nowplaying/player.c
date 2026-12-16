@@ -5200,6 +5200,47 @@ static void drag_committed_clear_cb(void *unused) {
 	drag_committed = false;
 }
 
+// The finger is gone: the sheet goes all the way to one side or the other.
+static void sheet_drag_finish(bool opening, int dx) {
+	dragging = false;
+
+	int travelled = opening ? -dx : dx;
+	bool commit = travelled > (sheet_width / SHEET_COMMIT_FRACTION);
+
+	if (opening) {
+		// player_sheet_open() refuses in Bluetooth receiver mode, which would
+		// leave the sheet where the finger dropped it.
+		(commit && !btreceiver_is_active()) ? player_sheet_open(true) : player_sheet_close(true);
+	} else {
+		commit ? player_sheet_close(true) : player_sheet_open(true);
+	}
+
+	// The flag must not outlive the gesture. Waiting for the next PRESSED on
+	// an attached object is not enough -- the browser list is not one, so
+	// every tap on a row after a swipe would be discarded as part of a drag.
+	// Deferred rather than cleared here, because the CLICKED event of this
+	// same gesture still has to see it.
+	lv_async_call(drag_committed_clear_cb, NULL);
+}
+
+// A release that never reaches the page (another gesture claimed it, the touch
+// panel was switched off mid-drag) must not leave the sheet half way. Runs only
+// while a drag is going on.
+static lv_timer_t *drag_watch;
+static lv_indev_t *drag_indev;
+static bool drag_opening;
+
+static void drag_watch_cb(lv_timer_t *t) {
+	if (dragging && drag_committed) {
+		if (lv_indev_get_state(drag_indev) == LV_INDEV_STATE_PRESSED) {
+			return;
+		}
+		sheet_drag_finish(drag_opening, (int)lv_obj_get_style_x(player_screen, LV_PART_MAIN) - drag_origin_x);
+	}
+	drag_watch = NULL;
+	lv_timer_delete(t);
+}
+
 // One handler for both directions. `opening` is passed as the user data: true
 // when the drag starts on something behind the sheet, false when it starts on
 // the sheet itself.
@@ -5215,6 +5256,9 @@ static void sheet_drag_cb(lv_event_t *e) {
 	if (code == LV_EVENT_PRESSED) {
 		if (opening == sheet_open) {
 			return; // dragging the wrong way for the current state
+		}
+		if (opening && btreceiver_is_active()) {
+			return; // nothing to pull in: see player_sheet_open()
 		}
 
 		lv_indev_get_point(indev, &drag_start_point);
@@ -5259,6 +5303,11 @@ static void sheet_drag_cb(lv_event_t *e) {
 				return;
 			}
 			drag_committed = true;
+			drag_indev = indev;
+			drag_opening = opening;
+			if (!drag_watch) {
+				drag_watch = lv_timer_create(drag_watch_cb, 100, NULL);
+			}
 		}
 
 		sheet_move_to(drag_origin_x + dx, false);
@@ -5266,23 +5315,7 @@ static void sheet_drag_cb(lv_event_t *e) {
 	}
 
 	if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
-		dragging = false;
-
-		int travelled = opening ? -dx : dx;
-		bool commit = travelled > (sheet_width / SHEET_COMMIT_FRACTION);
-
-		if (opening) {
-			commit ? player_sheet_open(true) : player_sheet_close(true);
-		} else {
-			commit ? player_sheet_close(true) : player_sheet_open(true);
-		}
-
-		// The flag must not outlive the gesture. Waiting for the next PRESSED on
-		// an attached object is not enough -- the browser list is not one, so
-		// every tap on a row after a swipe would be discarded as part of a drag.
-		// Deferred rather than cleared here, because the CLICKED event of this
-		// same gesture still has to see it.
-		lv_async_call(drag_committed_clear_cb, NULL);
+		sheet_drag_finish(opening, dx);
 	}
 }
 

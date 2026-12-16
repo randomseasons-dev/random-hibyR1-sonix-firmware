@@ -909,6 +909,13 @@ static void home_swipe_cb(lv_event_t *e) {
 		return;
 	}
 
+	// A press that has become the player's sideways drag belongs to it, however
+	// far up it ends: claiming the release here left the sheet half way.
+	if (armed && player_sheet_drag_active()) {
+		armed = false;
+		return;
+	}
+
 	// R1 fork 1.4.4: a lost press counts as the end of the swipe when it has
 	// already gone far enough, and otherwise leaves it armed for the release.
 	if (code == LV_EVENT_PRESS_LOST && armed) {

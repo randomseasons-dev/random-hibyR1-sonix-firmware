@@ -23,6 +23,7 @@ static const char *const CACHE_FILES[] = {
 	"thumbnails-wal",
 	"thumbnails-shm",
 	"waveform.dat",
+	"pulse.dat",
 };
 
 // Whole folders under <card>/.local, everything in them generated.

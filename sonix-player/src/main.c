@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "src/gui/nowplaying/cover.h"
+#include "src/system/audio/envelope.h"
 #include "src/system/audio/waveform.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
@@ -2266,6 +2267,7 @@ int main(int argc, char **argv) {
 	// sleeps until a page asks for one, so starting it costs a thread and
 	// nothing else.
 	waveform_set_cache_dir(gui_cfg.sd_root_path);
+	envelope_set_cache_dir(gui_cfg.sd_root_path);
 	waveform_start();
 
 	// User playlists: plain .m3u files in <card>/Playlist.

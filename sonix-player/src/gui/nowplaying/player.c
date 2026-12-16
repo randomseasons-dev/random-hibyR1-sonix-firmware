@@ -12,6 +12,9 @@
 #include "src/gui/nowplaying/chapters.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/coverloader.h"
+#include "src/gui/nowplaying/deck.h"
+#include "src/gui/nowplaying/pulse.h"
+#include "src/system/audio/envelope.h"
 #include "src/gui/nowplaying/lyricsearch.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
@@ -115,6 +118,7 @@ static bool sheet_open; // the player panel is the page on show
 static bool bar_always;
 static int bar_height; // the status bar's, from the config
 static void bar_over_player_update(void);
+static void pulse_sync(void);
 static double progress_anchor_secs;
 static uint32_t progress_anchor_tick;
 static bool progress_running;
@@ -127,6 +131,7 @@ static void smooth_timer_sync(void) {
 	if (!smooth_timer) {
 		return;
 	}
+	pulse_sync();
 	if (progress_running && sheet_open && power_screen_is_on()) {
 		lv_timer_resume(smooth_timer);
 	} else {
@@ -325,6 +330,14 @@ static int cover_box_w, cover_box_h;   // the artwork spans the full screen widt
 static player_layout_t layout_choice; // the setting, saved in the config
 static bool layout_alt_now;		// and whether the current source can use it
 static bool layout_studio_now;	// likewise for the third arrangement
+// R1 fork 1.5.6-beta1: Cards and the moving bars are Studio with something else
+// in its middle and the names under it: PLAYER_LAYOUT_CARDS or
+// PLAYER_LAYOUT_PULSE here, with layout_studio_now set too, or
+// PLAYER_LAYOUT_STANDARD for neither.
+static player_layout_t layout_deck_now = PLAYER_LAYOUT_STANDARD;
+static int cover_asked_w; // the size the sleeve on hand was asked for at
+static void pulse_sync(void);
+static void deck_sync(const device_state_t *state, bool animate);
 // The shape of the track and the sleeve's colour: up with the alternative
 // layout, and kept when the words are shown over it.
 static bool layout_wave_now;
@@ -358,6 +371,13 @@ static int backdrop_w, backdrop_h;	   // size of the controls block it sits behi
 // controls is a third of the height and stretching it up is both distorted and
 // coarse. `backdrop_is_studio` is the shape the picture on hand was made at.
 static int backdrop_studio_h;
+static cover_image_t held_backdrop; // the last song's, up until the new one's is made
+static void held_backdrop_drop(void);
+static void deck_step(int direction);
+static void deck_gesture_cb(lv_event_t *e);
+// The sleeve above the bars, and where it starts, on a page DECK_STAGE_REF high.
+#define PULSE_COVER 270
+#define PULSE_COVER_TOP 62
 static bool backdrop_is_studio;
 
 static double current_total_length = 0; // cached from the last device_state snapshot, so slider math works between polls
@@ -1372,6 +1392,12 @@ static int studio_cover_size;
 // ---------------------------------------------------------------------------
 
 #define LYRICS_FADE_PX 56
+
+// R1 fork 1.5.6-beta1: where the names go in Cards and with the moving bars:
+// under the sleeve, with the format line under them, at the foot of the panel.
+#define DECK_HEAD_H 74
+#define DECK_STAGE_REF 490 // the height the two pages were drawn for
+static int deck_head_top(void) { return studio_box_h - DECK_HEAD_H - 30; }
 #define LYRICS_LINE_GAP 16
 #define LYRICS_DIM_OPA LV_OPA_40
 #define LYRICS_USER_HOLD_MS 4000
@@ -1829,7 +1855,7 @@ static void lyrics_find_sync(bool full) {
 		beside = lv_obj_get_width(fav_btn_obj);
 	}
 	lv_obj_set_pos(lyrics_find_btn, width - STUDIO_MARGIN - beside - LYRICS_FIND_BTN, back_btn_centre_y() - LYRICS_FIND_BTN / 2);
-	lyrics_find_make_room(layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
+	lyrics_find_make_room(layout_deck_now ? NULL : layout_studio_now ? studio_text_col : layout_alt_now ? lyrics_head_col : NULL);
 	// The ink of the names beside it: white over the blurred sleeve, the
 	// theme's own over the page's background.
 	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? over_ink() : theme()->text_primary, 0);
@@ -1873,6 +1899,8 @@ static void lyrics_progress_apply(int32_t progress) {
 		lyrics_shift(studio_cover, away);
 		lyrics_shift(studio_empty, away);
 		lyrics_shift(studio_quality, away);
+		lyrics_shift(deck_object(), away);
+		lyrics_shift(pulse_object(), away);
 		return;
 	}
 	lyrics_shift(cover_img, away);
@@ -1960,6 +1988,12 @@ static void lyrics_layout(void) {
 		int bottom = studio_box_h - STUDIO_BOTTOM;
 		if (layout_wave_now && wave_canvas) {
 			bottom -= WAVE_HEIGHT - PROGRESS_TRACK_HEIGHT;
+		}
+		if (layout_deck_now) {
+			// The names are under the words here, and the top is free.
+			top = back_btn_centre_y() + 34;
+			pane_y = top;
+			bottom = deck_head_top();
 		}
 		x = STUDIO_MARGIN;
 		w = studio_box_w - 2 * STUDIO_MARGIN;
@@ -2808,6 +2842,22 @@ static const lv_image_dsc_t *studio_quality_mark(const device_state_t *state) {
 // before the panel has been laid out -- which is where the artwork is ordered
 // at the size this arrangement will draw it.
 static int studio_cover_geometry(int *top_out) {
+	if (layout_deck_now) {
+		// Everything in proportion to the room between the top of the screen, or
+		// the status bar where it stays up, and the names.
+		int from = bar_always ? bar_height : 0;
+		int room = deck_head_top() - from;
+		if (room > DECK_STAGE_REF) {
+			from += (room - DECK_STAGE_REF) / 2;
+			room = DECK_STAGE_REF;
+		}
+		bool cards = layout_deck_now == PLAYER_LAYOUT_CARDS;
+		if (top_out) {
+			*top_out = from + (cards ? DECK_TOP_REF : PULSE_COVER_TOP) * room / DECK_STAGE_REF;
+		}
+		int side = ((cards ? DECK_FRONT_REF : PULSE_COVER) * room / DECK_STAGE_REF) & ~1;
+		return side < 64 ? 64 : side;
+	}
 	int head_top = back_btn_centre_y() - STUDIO_HEAD_H / 2;
 	if (head_top < 2) {
 		head_top = 2;
@@ -2869,8 +2919,33 @@ static void studio_place(void) {
 
 	int cover_x = (screen_w - size) / 2;
 
-	lv_obj_set_pos(studio_head, STUDIO_MARGIN, head_top);
-	lv_obj_set_size(studio_head, screen_w - 2 * STUDIO_MARGIN, STUDIO_HEAD_H);
+	lyrics_find_make_room(NULL); // it changes the width of the names' column
+	bool cards = layout_deck_now == PLAYER_LAYOUT_CARDS;
+	bool bars = layout_deck_now == PLAYER_LAYOUT_PULSE;
+	if (layout_deck_now) {
+		lv_obj_set_pos(studio_head, STUDIO_MARGIN, deck_head_top());
+		lv_obj_set_size(studio_head, screen_w - 2 * STUDIO_MARGIN, DECK_HEAD_H);
+		lv_obj_set_width(studio_text_col, screen_w - 4 * STUDIO_MARGIN);
+		if (more_btn_obj) {
+			lv_obj_align(more_btn_obj, LV_ALIGN_TOP_RIGHT, -STUDIO_MARGIN, back_btn_centre_y() - 28);
+		}
+	} else {
+		lv_obj_set_pos(studio_head, STUDIO_MARGIN, head_top);
+		lv_obj_set_size(studio_head, screen_w - 2 * STUDIO_MARGIN, STUDIO_HEAD_H);
+		lv_obj_set_width(studio_text_col, screen_w - 2 * STUDIO_MARGIN - 2 * 68);
+	}
+	if (cards) {
+		deck_place(screen_w, deck_head_top(), size, cover_y);
+	}
+	if (bars) {
+		int below = cover_y + size;
+		pulse_place((screen_w - PULSE_W) / 2, below + (deck_head_top() - below - PULSE_H) / 2);
+	}
+	// A soft shadow lifts the sleeve off the page above the bars.
+	lv_obj_set_style_shadow_width(studio_cover, bars ? 24 : 0, 0);
+	lv_obj_set_style_shadow_opa(studio_cover, LV_OPA_30, 0);
+	lv_obj_set_style_shadow_color(studio_cover, lv_color_black(), 0);
+	lv_obj_set_style_shadow_offset_y(studio_cover, bars ? 6 : 0, 0);
 
 	studio_badges_move(NULL, head_top + STUDIO_HEAD_H + STUDIO_BADGE_GAP);
 
@@ -2882,8 +2957,13 @@ static void studio_place(void) {
 	lv_obj_set_size(studio_empty, size, size);
 	lv_obj_set_pos(studio_empty, cover_x, cover_y);
 
-	lv_obj_set_size(studio_quality, size, STUDIO_QUALITY_H);
-	lv_obj_set_pos(studio_quality, cover_x, cover_y + size + STUDIO_QUALITY_GAP);
+	if (layout_deck_now) {
+		lv_obj_set_size(studio_quality, screen_w, STUDIO_QUALITY_H);
+		lv_obj_set_pos(studio_quality, 0, deck_head_top() + DECK_HEAD_H);
+	} else {
+		lv_obj_set_size(studio_quality, size, STUDIO_QUALITY_H);
+		lv_obj_set_pos(studio_quality, cover_x, cover_y + size + STUDIO_QUALITY_GAP);
+	}
 
 	lyrics_layout();
 }
@@ -2918,6 +2998,15 @@ static void studio_refresh_cover(void) {
 		lv_obj_set_style_image_recolor(studio_empty_icon, theme()->text_secondary, 0);
 	}
 
+	if (layout_deck_now == PLAYER_LAYOUT_CARDS) {
+		// The cards stand in the sleeve's place, artwork or not.
+		lv_obj_set_hidden(studio_cover, true);
+		lv_obj_set_hidden(studio_empty, true);
+	}
+
+	if (studio_bg && held_backdrop.pixels && !current_backdrop.pixels) {
+		return; // the last one stays up until this song's is made
+	}
 	if (studio_bg) {
 		lv_image_set_src(studio_bg, current_backdrop.pixels ? &current_backdrop.dsc : NULL);
 		if (current_backdrop.pixels) {
@@ -2980,6 +3069,8 @@ static void studio_take_back(void) {
 	if (!studio_box) {
 		return;
 	}
+	deck_show(layout_deck_now == PLAYER_LAYOUT_CARDS);
+	pulse_show(layout_deck_now == PLAYER_LAYOUT_PULSE);
 	lv_obj_set_hidden(studio_box, true);
 	if (studio_bg) {
 		lv_obj_set_hidden(studio_bg, true);
@@ -3067,7 +3158,9 @@ static void studio_put(void) {
 	// The two buttons change places: the ellipsis belongs beside the title it
 	// is about, and the star takes the corner of the transport row it left.
 	if (more_btn_obj && studio_head) {
-		lv_obj_set_parent(more_btn_obj, studio_head);
+		// Under the names there is no room beside them: the corner, then
+		// (studio_place()).
+		lv_obj_set_parent(more_btn_obj, layout_deck_now ? studio_box : studio_head);
 		lv_obj_set_ignore_layout(more_btn_obj, true);
 		lv_obj_align(more_btn_obj, LV_ALIGN_RIGHT_MID, 0, 0);
 	}
@@ -3250,15 +3343,19 @@ static void update_layout(const device_state_t *state) {
 	// a file, a cached Qobuz or Tidal track, a podcast, a book, a station.
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
-	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO;
+	player_layout_t deck = local && (layout_choice == PLAYER_LAYOUT_CARDS || layout_choice == PLAYER_LAYOUT_PULSE)
+							   ? layout_choice
+							   : PLAYER_LAYOUT_STANDARD;
+	bool studio = layout_choice == PLAYER_LAYOUT_STUDIO || deck != PLAYER_LAYOUT_STANDARD;
 	bool wave = layout_choice == PLAYER_LAYOUT_ALTERNATIVE && local;
 	bool alt = wave;
 
-	if (studio == layout_studio_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
+	if (studio == layout_studio_now && deck == layout_deck_now && alt == layout_alt_now && wave == layout_wave_now && lyrics == lyrics_allowed &&
 		alt_title_pill) {
 		return;
 	}
 	layout_studio_now = studio;
+	layout_deck_now = deck;
 	layout_alt_now = alt;
 	layout_wave_now = wave;
 	lyrics_allowed = lyrics;
@@ -3277,9 +3374,19 @@ static void update_layout(const device_state_t *state) {
 	// or out of Studio means the one on hand is the wrong shape and the picture
 	// is asked for again. Only on a change of arrangement, which is a setting
 	// the user has just touched.
-	if (studio != backdrop_is_studio && cover_shown_path[0]) {
+	// So does a sleeve of another size, between Studio and the two like it.
+	int want_w, want_h;
+	cover_request_size(&want_w, &want_h);
+	if ((studio != backdrop_is_studio || (studio && want_w != cover_asked_w)) && cover_shown_path[0]) {
 		reload_cover(cover_shown_path);
 	}
+	if (deck == PLAYER_LAYOUT_PULSE) {
+		envelope_want(state->current_file);
+	} else {
+		envelope_want(NULL);
+	}
+	deck_sync(state, false);
+	pulse_sync();
 }
 
 // ---------------------------------------------------------------------------
@@ -3476,6 +3583,17 @@ static void prefetch_next_cover(void) {
 // Throws away what is on screen and asks for the artwork of `filepath`. The
 // half of refresh_cover() that runs once it is known that the picture really is
 // changing.
+static void held_backdrop_drop(void) {
+	if (!held_backdrop.pixels) {
+		return;
+	}
+	if (studio_bg && lv_image_get_src(studio_bg) == &held_backdrop.dsc) {
+		lv_image_set_src(studio_bg, NULL);
+		lv_obj_set_hidden(studio_bg, true);
+	}
+	cover_free(&held_backdrop);
+}
+
 static void reload_cover(const char *filepath) {
 	if (cover_release_cb) {
 		cover_release_cb();
@@ -3494,6 +3612,23 @@ static void reload_cover(const char *filepath) {
 	}
 	cover_free(&current_cover);
 	current_cover_generation++;
+	// In Cards and with the bars the page behind stays as it is until the new
+	// song's is ready: the cards are still sliding over it.
+	bool hold = layout_deck_now && backdrop_is_studio && studio_bg && filepath && filepath[0] &&
+				(current_backdrop.pixels || held_backdrop.pixels);
+	if (hold && current_backdrop.pixels) {
+		cover_image_t old = held_backdrop;
+		held_backdrop = current_backdrop;
+		held_backdrop.dsc.data = held_backdrop.pixels;
+		memset(&current_backdrop, 0, sizeof(current_backdrop));
+		cover_free(&old);
+	}
+	if (hold) {
+		lv_image_set_src(studio_bg, &held_backdrop.dsc);
+		lv_obj_set_hidden(studio_bg, false);
+	} else {
+		held_backdrop_drop();
+	}
 	cover_free(&current_backdrop);
 	bar_over_player_update();
 
@@ -3506,9 +3641,11 @@ static void reload_cover(const char *filepath) {
 	}
 
 	// Backdrop gone: the chrome goes back to following the theme.
-	set_over_cover(false);
-	album_tone = 0;
-	paint_alt_tint();
+	if (!hold) {
+		set_over_cover(false);
+		album_tone = 0;
+		paint_alt_tint();
+	}
 
 	lv_obj_invalidate(cover_panel);
 	lv_obj_invalidate(player_menu);
@@ -3526,6 +3663,7 @@ static void reload_cover(const char *filepath) {
 		// being spent again and again on an answer that never changes.
 		int cover_w, cover_h;
 		cover_request_size(&cover_w, &cover_h);
+		cover_asked_w = cover_w;
 		coverloader_request_player(filepath, cover_w, cover_h, backdrop_w,
 								   backdrop_is_studio ? backdrop_studio_h : backdrop_h);
 		cover_request_outstanding = true;
@@ -3675,6 +3813,13 @@ static void apply_cover_result(void) {
 	if (!has_cover) {
 		cover_shown_id = 0; // nothing to compare the next track against
 		lyrics_bg_forget(); // no picture, nothing to blur
+		if (held_backdrop.pixels) {
+			// The last song's page was waiting for one that is not coming.
+			held_backdrop_drop();
+			set_over_cover(false);
+			album_tone = 0;
+			paint_alt_tint();
+		}
 	}
 	bar_over_player_update();
 	if (lyrics_progress > 0) {
@@ -3687,6 +3832,9 @@ static void apply_cover_result(void) {
 	// rather than asked on a timer.
 	if (layout_studio_now) {
 		studio_refresh_cover();
+	}
+	if (current_backdrop.pixels) {
+		held_backdrop_drop();
 	}
 	// No artwork: the placeholder is already showing.
 
@@ -3740,6 +3888,8 @@ static void player_refresh_theme(void) {
 	cover_set_backdrop_light(!theme()->dark);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(progress_slider, chrome_accent(), LV_PART_KNOB);
+	held_backdrop_drop(); // in the old theme's shade
+	deck_refresh_theme();
 	set_over_cover(chrome_over_cover); // repaints the play disc for the new palette
 	update_repeat_button();
 	update_speed_button();
@@ -3821,6 +3971,10 @@ static void refresh_now_playing(void) {
 	lyrics_request(&state);
 
 	refresh_cover(file);
+	deck_sync(&state, true);
+	if (layout_deck_now == PLAYER_LAYOUT_PULSE) {
+		envelope_want(file);
+	}
 }
 
 // The parts of the now-playing display a live stream changes while it runs:
@@ -4428,6 +4582,7 @@ static void update_progress(void) {
 	}
 	lyrics_request(&state);
 	lyrics_follow(state.progress_current_secs);
+	deck_sync(&state, true);
 	apply_playback_status(state.status);
 	// Asked every poll rather than only on a track change: the answer comes
 	// from the audiobook index, which a scan finishing can change under a
@@ -5086,6 +5241,9 @@ void player_set_statusbar_always(bool on) {
 	}
 	if (layout_studio_now) {
 		studio_place();
+		if (layout_deck_now && studio_cover_size != cover_asked_w && cover_shown_path[0]) {
+			reload_cover(cover_shown_path); // the sleeve is another size beside the bar
+		}
 	}
 	lyrics_layout();
 
@@ -5388,6 +5546,47 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_PRESSING, (void *)(uintptr_t)opening);
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_RELEASED, (void *)(uintptr_t)opening);
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_PRESS_LOST, (void *)(uintptr_t)opening);
+}
+
+// ---------------------------------------------------------------------------
+// R1 fork 1.5.6-beta1: Cards and the moving bars
+// ---------------------------------------------------------------------------
+
+// The cards are told which song is playing; they know the rest from the queue.
+static void deck_sync(const device_state_t *state, bool animate) {
+	if (layout_deck_now == PLAYER_LAYOUT_CARDS && state->current_file[0]) {
+		deck_track(state->current_file, animate && sheet_open && lyrics_progress == 0);
+	}
+}
+
+// A card has been swiped to the front: the music follows. Down is always the
+// song before, where the button starts a song again once it is under way.
+static void deck_step(int direction) {
+	if (direction > 0) {
+		player_screen_next();
+		return;
+	}
+	if (device_state_prev(NULL, 0)) {
+		refresh_now_playing();
+	}
+	update_progress();
+}
+
+static void deck_gesture_cb(lv_event_t *e) {
+	if (layout_deck_now != PLAYER_LAYOUT_CARDS) {
+		return;
+	}
+	deck_gesture(e, sheet_open && !drag_committed && !lyrics_swiped && !lyrics_now && lyrics_progress == 0);
+}
+
+// The bars move while the song does and somebody can see them.
+static void pulse_sync(void) {
+	if (layout_deck_now != PLAYER_LAYOUT_PULSE) {
+		return;
+	}
+	pulse_colour(chrome_accent());
+	pulse_run(progress_running && sheet_open && power_screen_is_on() && lyrics_progress == 0, progress_anchor_secs,
+			  progress_anchor_tick);
 }
 
 // Builds the player sheet: artwork, controls and the poll that drives them.
@@ -5962,6 +6161,11 @@ void player_init(gui_config_t *cfg) {
 	lv_obj_center(studio_empty_icon);
 	lv_obj_set_clickable(studio_empty_icon, false);
 
+	// Cards under the names and the buttons; the bars below the sleeve.
+	deck_init(studio_box, deck_step);
+	lv_obj_move_to_index(deck_object(), 0);
+	pulse_init(studio_box);
+
 	studio_quality = lv_obj_create(studio_box);
 	lv_obj_remove_style_all(studio_quality);
 	lv_obj_set_flex_flow(studio_quality, LV_FLEX_FLOW_ROW);
@@ -5976,6 +6180,10 @@ void player_init(gui_config_t *cfg) {
 	studio_quality_icon = lv_image_create(studio_quality);
 
 	lyrics_build();
+	lv_event_code_t const card_events[] = {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST};
+	for (size_t i = 0; i < sizeof(card_events) / sizeof(card_events[0]); i++) {
+		lv_obj_add_event_cb(cover_panel, deck_gesture_cb, card_events[i], NULL);
+	}
 
 	// Last, so it is above the artwork: an invisible strip exactly where the
 	// status bar would be, owning the pull-down that opens the control centre.
@@ -6006,6 +6214,8 @@ void player_init(gui_config_t *cfg) {
 	int saved = (int)config_get_int("screen", "player_layout_alt", 0);
 	layout_choice = (saved == (int)PLAYER_LAYOUT_ALTERNATIVE)	? PLAYER_LAYOUT_ALTERNATIVE
 					: (saved == (int)PLAYER_LAYOUT_STUDIO)		? PLAYER_LAYOUT_STUDIO
+					: (saved == (int)PLAYER_LAYOUT_CARDS)		? PLAYER_LAYOUT_CARDS
+					: (saved == (int)PLAYER_LAYOUT_PULSE)		? PLAYER_LAYOUT_PULSE
 																: PLAYER_LAYOUT_STANDARD;
 	cover_accent = config_get_bool("screen", "cover_accent", false);
 	layout_alt_now = false; // apply_layout() below puts the standard one up first

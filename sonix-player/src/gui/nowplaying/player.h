@@ -58,6 +58,12 @@ typedef enum {
 	PLAYER_LAYOUT_STANDARD = 0,
 	PLAYER_LAYOUT_ALTERNATIVE = 1,
 	PLAYER_LAYOUT_STUDIO = 2,
+	// R1 fork 1.5.6-beta1, both for songs on the card (anything else gets the
+	// standard one): the song as a card between the ones before and after it
+	// (deck.h), and bars that move with the song under the sleeve (pulse.h).
+	// 3 was something else in a version since withdrawn.
+	PLAYER_LAYOUT_CARDS = 4,
+	PLAYER_LAYOUT_PULSE = 5,
 } player_layout_t;
 
 player_layout_t player_layout_get(void);

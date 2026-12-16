@@ -181,6 +181,22 @@ bool cover_known_id(const char *filepath, uint64_t *id);
 
 void cover_free(cover_image_t *img);
 
+// R1 fork 1.5.6-beta1: the two pictures of one card of the now-playing page
+// (deck.c), made once so that nothing has to be worked out while they move.
+//
+// `front_out` is `front` px high and COVER_CARD_SHADOW wider on either side: the
+// sleeve, solid but for the outer 15% at its top and bottom, which dissolves on
+// a curve that starts and ends slowly, between two soft shadows.
+// `back_out` is the sleeve at `back` px, a little blurred, its edges soft,
+// COVER_CARD_SOFT wider on every side.
+//
+// Without a `src` the card is plain, in `plain` (0xRRGGBB). False, with both
+// zeroed, when there is no memory. Any thread.
+#define COVER_CARD_SHADOW 24
+#define COVER_CARD_SOFT 5
+bool cover_card_images(const cover_image_t *src, uint32_t plain, int front, int back, cover_image_t *front_out,
+					   cover_image_t *back_out);
+
 // How the blurred backdrop is toned down so text stays readable on top of it:
 // a dark UI darkens the picture, a light one washes it out towards white.
 // Takes effect the next time a backdrop is built.

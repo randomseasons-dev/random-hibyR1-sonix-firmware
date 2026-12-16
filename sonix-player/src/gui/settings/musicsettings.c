@@ -1434,6 +1434,8 @@ static void cover_accent_cb(lv_event_t *e) {
 static lv_obj_t *layout_standard_pill;
 static lv_obj_t *layout_alternative_pill;
 static lv_obj_t *layout_studio_pill;
+static lv_obj_t *layout_cards_pill;
+static lv_obj_t *layout_pulse_pill;
 
 static void layout_refresh(void) {
 	if (!layout_standard_pill) {
@@ -1443,6 +1445,8 @@ static void layout_refresh(void) {
 	settingsrow_pill_active(layout_standard_pill, chosen == PLAYER_LAYOUT_STANDARD);
 	settingsrow_pill_active(layout_alternative_pill, chosen == PLAYER_LAYOUT_ALTERNATIVE);
 	settingsrow_pill_active(layout_studio_pill, chosen == PLAYER_LAYOUT_STUDIO);
+	settingsrow_pill_active(layout_cards_pill, chosen == PLAYER_LAYOUT_CARDS);
+	settingsrow_pill_active(layout_pulse_pill, chosen == PLAYER_LAYOUT_PULSE);
 }
 
 static void layout_pick_cb(lv_event_t *e) {
@@ -1559,6 +1563,11 @@ static void build_nowplaying_page(gui_config_t *cfg) {
 	settingsrow_pills(container, "musicsettings_player_layout", &layout_pills);
 	layout_standard_pill =
 		settingsrow_pill(layout_pills, "musicsettings_layout_standard", PLAYER_LAYOUT_STANDARD, layout_pick_cb);
+	// R1 fork 1.5.6-beta1
+	layout_cards_pill =
+		settingsrow_pill(layout_pills, "musicsettings_layout_cards", PLAYER_LAYOUT_CARDS, layout_pick_cb);
+	layout_pulse_pill =
+		settingsrow_pill(layout_pills, "musicsettings_layout_pulse", PLAYER_LAYOUT_PULSE, layout_pick_cb);
 	layout_alternative_pill =
 		settingsrow_pill(layout_pills, "musicsettings_layout_alternative", PLAYER_LAYOUT_ALTERNATIVE, layout_pick_cb);
 	layout_studio_pill =

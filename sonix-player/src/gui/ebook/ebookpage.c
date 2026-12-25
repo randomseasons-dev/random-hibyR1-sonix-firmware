@@ -8,6 +8,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+#include "src/system/ebook/booksrc.h"
 #include "src/system/ebook/bookmarks.h"
 #include "src/system/ebook/booklib.h"
 #include "src/system/ebook/ebook.h"
@@ -34,7 +35,7 @@ lv_obj_t *ebookpage_screen;
 // The shelf (R1 fork 1.5.8: continue card, filters, sorting, covers or list,
 // a sheet of actions on a held book)
 //
-// Every .epub in the Ebook folder at the root of the card.
+// Every book (see booksrc.h) in the Ebook folder at the root of the card.
 //
 // What a book is called, who wrote it and how far it has been read come from
 // booklib, so the shelf can be put in order without opening anything. A book
@@ -872,7 +873,7 @@ static bool cover_ready(int index, const char *title, const cover_image_t *cover
 
 static void title_from_file(book_info_t *info) {
 	if (!info->title[0]) {
-		snprintf(info->title, sizeof(info->title), "%.*s", (int)(strlen(info->file) - 5), info->file);
+		snprintf(info->title, sizeof(info->title), "%.*s", booksrc_stem_len(info->file), info->file);
 	}
 }
 
@@ -1039,8 +1040,7 @@ static void scan_folder(void) {
 	struct dirent *de;
 	while ((de = readdir(d)) != NULL && shelf_count < SHELF_MAX) {
 		size_t len = strlen(de->d_name);
-		if (len < 6 || len >= sizeof(shelf[0].info.file) || strcasecmp(de->d_name + len - 5, ".epub") != 0 ||
-			de->d_name[0] == '.') {
+		if (len >= sizeof(shelf[0].info.file) || !booksrc_is_book_name(de->d_name)) {
 			continue;
 		}
 		shelf_entry_t *entry = &shelf[shelf_count];

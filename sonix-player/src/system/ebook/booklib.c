@@ -1,4 +1,5 @@
 #include "src/system/ebook/booklib.h"
+#include "src/system/ebook/booksrc.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -398,8 +399,7 @@ int booklib_top(long since, book_top_t *rows, int max) {
 			copy_text(stmt, 1, rows[n].title, sizeof(rows[n].title));
 			if (!rows[n].title[0]) {
 				// The file's name without its extension.
-				size_t len = strlen(rows[n].file);
-				int keep = len > 5 && len - 5 < sizeof(rows[n].title) ? (int)(len - 5) : (int)sizeof(rows[n].title) - 1;
+				int keep = booksrc_stem_len(rows[n].file);
 				snprintf(rows[n].title, sizeof(rows[n].title), "%.*s", keep, rows[n].file);
 			}
 			rows[n].seconds = (long)sqlite3_column_int64(stmt, 2);

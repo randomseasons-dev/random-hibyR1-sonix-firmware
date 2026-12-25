@@ -87,10 +87,16 @@ typedef struct {
 // The book
 // ---------------------------------------------------------------------------
 
+// R1 fork 1.5.9: not only an EPUB -- see booksrc.h for the other kinds.
+//
 // Opens `path`, reads container.xml, the OPF and the table of contents, and
 // stops. No chapter is loaded. NULL when the file is not an EPUB this can read,
 // and nothing is left allocated in that case.
 ebook_t *ebook_open(const char *path);
+
+// Whether the last ebook_open() of this thread that failed did so because the
+// book is copy-protected.
+bool ebook_open_was_locked(void);
 
 // Closes everything: the chapter, the book, the ZIP handle, and every mapping.
 // Safe with NULL.

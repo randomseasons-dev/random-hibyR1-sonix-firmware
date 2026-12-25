@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "src/gui/ebook/ebookreader.h"
 #include "src/gui/library/browser.h"
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/nowplaying/chapters.h"
@@ -4820,6 +4821,7 @@ void player_sheet_open(bool animate) {
 	sheet_open = true;
 	smooth_timer_sync();
 	back_btn_player_mode(true);
+	ebookreader_covered(true);
 	lyrics_screen_hold_update();
 
 	// Explicitly the bottom-most thing on the top layer: it covers the page it
@@ -4870,6 +4872,7 @@ void player_sheet_close(bool animate) {
 	if (was_open && sheet_under && lv_screen_active() != sheet_under) {
 		switch_screen_no_history(sheet_under);
 	}
+	ebookreader_covered(false);
 	// The page underneath stays loaded while the sheet covers it, so nothing
 	// tells it to look at its list again.
 	medialist_refresh_visible();

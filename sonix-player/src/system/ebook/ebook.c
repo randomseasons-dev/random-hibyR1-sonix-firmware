@@ -3,12 +3,64 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 // The book handle itself is the one thing that cannot live in an arena: the
 // arenas live inside it. It is a few hundred bytes of malloc per open book, and
 // it is freed in ebook_close() after the mappings have gone.
 
+static __thread bool open_locked;
+
+bool ebook_open_was_locked(void) { return open_locked; }
+
+// The one FB2 in a ZIP that is not an EPUB, unpacked; NULL when there is none.
+static const char *zipped_fb2(ebook_t *book, uint32_t *size) {
+	for (uint32_t i = 0; i < book->zip.count; i++) {
+		const char *name = epub_zip_name(&book->zip, i);
+		size_t len = name ? strlen(name) : 0;
+		if (len > 4 && strcasecmp(name + len - 4, ".fb2") == 0) {
+			return epub_zip_extract(&book->zip, (int)i, &book->book_arena, 8u * 1024u * 1024u, size);
+		}
+	}
+	return NULL;
+}
+
+static bool open_contents(ebook_t *book, const char *path) {
+	// A ZIP says so in its first two letters. By the contents and not by the
+	// name: books get renamed.
+	char start[2] = {0, 0};
+	FILE *f = fopen(path, "rb");
+	if (!f) {
+		return false;
+	}
+	size_t got = fread(start, 1, sizeof(start), f);
+	fclose(f);
+	if (got != sizeof(start) || start[0] != 'P' || start[1] != 'K') {
+		return booksrc_open(book, path, &open_locked);
+	}
+	if (!epub_zip_open(&book->zip, path, &book->book_arena)) {
+		return false;
+	}
+	uint32_t size = 0;
+	if (epub_zip_find(&book->zip, "META-INF/container.xml") < 0) {
+		const char *fb2 = zipped_fb2(book, &size);
+		if (fb2) {
+			return booksrc_open_fb2_memory(book, fb2, size);
+		}
+	}
+	return epub_read_structure(book);
+}
+
+void *ebook_member(ebook_t *book, const char *name, epub_arena_t *arena, uint32_t limit, uint32_t *size_out) {
+	if (book->source) {
+		return booksrc_read(book, name, arena, limit, size_out);
+	}
+	int index = epub_zip_find(&book->zip, name);
+	return index >= 0 ? epub_zip_extract(&book->zip, index, arena, limit, size_out) : NULL;
+}
+
 ebook_t *ebook_open(const char *path) {
+	open_locked = false;
 	if (!path || !path[0]) {
 		return NULL;
 	}
@@ -24,10 +76,7 @@ ebook_t *ebook_open(const char *path) {
 	if (!book->path) {
 		goto fail;
 	}
-	if (!epub_zip_open(&book->zip, path, &book->book_arena)) {
-		goto fail;
-	}
-	if (!epub_read_structure(book)) {
+	if (!open_contents(book, path)) {
 		goto fail;
 	}
 
@@ -35,7 +84,8 @@ ebook_t *ebook_open(const char *path) {
 		// A book with no title is shelved under its file name, which is what
 		// the person who put it on the card called it.
 		const char *slash = strrchr(path, '/');
-		book->title = arena_strdup(&book->book_arena, slash ? slash + 1 : path);
+		const char *name = slash ? slash + 1 : path;
+		book->title = arena_strndup(&book->book_arena, name, (size_t)booksrc_stem_len(name));
 	}
 	return book;
 
@@ -51,6 +101,7 @@ void ebook_close(ebook_t *book) {
 	if (!book) {
 		return;
 	}
+	booksrc_close(book);
 	epub_zip_close(&book->zip);
 	arena_destroy(&book->chapter_arena);
 	arena_destroy(&book->book_arena);
@@ -95,8 +146,10 @@ static void weights_build(ebook_t *book) {
 	}
 	book->weights_total = 0;
 	for (uint32_t i = 0; i < book->spine_count; i++) {
-		int index = epub_zip_find(&book->zip, book->spine[i].path);
-		book->weights[i] = index >= 0 ? epub_zip_size(&book->zip, index) : 0;
+		int index = book->source ? -1 : epub_zip_find(&book->zip, book->spine[i].path);
+		book->weights[i] = book->source ? booksrc_size(book, book->spine[i].path)
+						   : index >= 0 ? epub_zip_size(&book->zip, index)
+										: 0;
 		book->weights_total += book->weights[i];
 	}
 }
@@ -150,8 +203,7 @@ const void *ebook_cover_bytes(ebook_t *book, uint32_t *size_out) {
 		return NULL;
 	}
 	if (!book->cover_bytes) {
-		int index = epub_zip_find(&book->zip, book->cover_path);
-		book->cover_bytes = epub_zip_extract(&book->zip, index, &book->book_arena, EPUB_MAX_COVER, &book->cover_size);
+		book->cover_bytes = ebook_member(book, book->cover_path, &book->book_arena, EPUB_MAX_COVER, &book->cover_size);
 	}
 	if (size_out) {
 		*size_out = book->cover_size;
@@ -174,16 +226,11 @@ void *ebook_load_image(ebook_t *book, const char *zip_path, uint32_t *size_out) 
 	if (!book || !zip_path || !zip_path[0]) {
 		return NULL;
 	}
-	int index = epub_zip_find(&book->zip, zip_path);
-	if (index < 0) {
-		return NULL;
-	}
-
 	epub_arena_t scratch;
 	arena_init(&scratch, "image", EPUB_IMAGE_ARENA_FIRST);
 
 	uint32_t size = 0;
-	const void *bytes = epub_zip_extract(&book->zip, index, &scratch, EPUB_MAX_IMAGE, &size);
+	const void *bytes = ebook_member(book, zip_path, &scratch, EPUB_MAX_IMAGE, &size);
 	void *copy = NULL;
 	if (bytes && size) {
 		copy = malloc(size);
@@ -248,16 +295,11 @@ bool ebook_open_chapter(ebook_t *book, uint32_t spine_index) {
 	// one half-replaced.
 	ebook_close_chapter(book);
 
-	int index = epub_zip_find(&book->zip, book->spine[spine_index].path);
-	if (index < 0) {
-		return false;
-	}
-
 	// The document is extracted into the chapter's own arena, so it is freed by
 	// the same munmap that frees what was parsed out of it. It is not needed
 	// after the parse, but keeping it costs one copy of the chapter's bytes and
 	// removes a second allocator from the picture.
-	char *doc = epub_zip_extract(&book->zip, index, &book->chapter_arena, EPUB_MAX_CHAPTER, NULL);
+	char *doc = ebook_member(book, book->spine[spine_index].path, &book->chapter_arena, EPUB_MAX_CHAPTER, NULL);
 	if (!doc) {
 		goto fail;
 	}

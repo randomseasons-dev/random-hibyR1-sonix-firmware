@@ -7,6 +7,7 @@
 
 #include "src/gui/wireless/airplay.h"
 #include "src/gui/apps/clockapps.h"
+#include "src/gui/ebook/ebookreader.h"
 #include "src/system/core/countdown.h"
 #include "src/gui/bluetooth/btsettings.h"
 #include "src/gui/shell/confirm.h"
@@ -522,7 +523,8 @@ static bool raised_topbar;
 static void restore_topbar(void) {
 	if (raised_topbar) {
 		raised_topbar = false;
-		if (player_sheet_is_open()) {
+		// Or a book, the other page without the bar (R1 fork 1.5.9).
+		if (player_sheet_is_open() ? !player_statusbar_always() : lv_screen_active() == ebookreader_screen) {
 			topbar_set_hidden(true);
 		}
 	}

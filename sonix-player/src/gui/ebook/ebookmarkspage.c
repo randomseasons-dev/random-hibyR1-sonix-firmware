@@ -6,6 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "src/system/ebook/booksrc.h"
 #include "src/system/ebook/bookmarks.h"
 #include "src/system/ebook/ebook.h"
 #include "src/gui/nowplaying/cover.h"
@@ -254,7 +255,7 @@ static void scan_folder(void) {
 	struct dirent *de;
 	while ((de = readdir(d)) != NULL && book_count < BOOKS_MAX) {
 		size_t len = strlen(de->d_name);
-		if (len < 6 || len >= sizeof(books[0].file) || strcasecmp(de->d_name + len - 5, ".epub") != 0) {
+		if (len >= sizeof(books[0].file) || !booksrc_is_book_name(de->d_name)) {
 			continue;
 		}
 		char path[800];
@@ -267,7 +268,7 @@ static void scan_folder(void) {
 		book_entry_t *entry = &books[book_count];
 		memset(entry, 0, sizeof(*entry));
 		memcpy(entry->file, de->d_name, len + 1);
-		snprintf(entry->name, sizeof(entry->name), "%.*s", (int)(len - 5), de->d_name);
+		snprintf(entry->name, sizeof(entry->name), "%.*s", booksrc_stem_len(de->d_name), de->d_name);
 		entry->count = marks;
 		book_count++;
 	}

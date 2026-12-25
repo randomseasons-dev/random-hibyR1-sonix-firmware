@@ -2,6 +2,7 @@
 #define EPUB_INTERNAL_H
 
 #include "src/system/ebook/ebook.h"
+#include "src/system/ebook/booksrc.h"
 #include "src/system/ebook/epub_arena.h"
 #include "src/system/ebook/epub_zip.h"
 
@@ -36,6 +37,7 @@ struct ebook {
 	epub_arena_t book_arena;
 	epub_arena_t chapter_arena;
 	epub_zip_t zip;
+	booksrc_t *source; // R1 fork 1.5.9: a book that is not an EPUB; the ZIP is not used then
 
 	char *path;	 // the .epub on the card
 	char *title;
@@ -84,6 +86,10 @@ struct ebook {
 // False when the book has no readable spine, which is the one thing that makes
 // an EPUB unopenable.
 bool epub_read_structure(ebook_t *book);
+
+// One member of the book by its name -- out of the ZIP, or made by booksrc.c --
+// as epub_zip_extract() gives it.
+void *ebook_member(ebook_t *book, const char *name, epub_arena_t *arena, uint32_t limit, uint32_t *size_out);
 
 // epub_xhtml.c: turns one chapter's XHTML into blocks, spans and text, all in
 // `book->chapter_arena`. The document is NUL-terminated and belongs to the

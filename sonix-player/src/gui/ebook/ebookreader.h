@@ -21,4 +21,8 @@ bool ebookreader_saved_place(const char *path, uint32_t *spine);
 
 void ebookreader_open_at(const char *path, uint32_t spine, uint32_t block, uint32_t offset);
 
+// The player's sheet is over the page, or has gone from it: the arrow and the
+// status bar are the sheet's meanwhile. Nothing happens when no book is open.
+void ebookreader_covered(bool covered);
+
 #endif /* EBOOKREADER_H */

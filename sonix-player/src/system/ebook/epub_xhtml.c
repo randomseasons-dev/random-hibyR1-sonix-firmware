@@ -384,12 +384,8 @@ static void load_linked_sheet(parse_t *p, const epub_xml_t *x) {
 	if (!epub_resolve_path(path, sizeof(path), p->book->chapter_dir, href, href_len)) {
 		return;
 	}
-	int index = epub_zip_find(&p->book->zip, path);
-	if (index < 0) {
-		return;
-	}
 	uint32_t size = 0;
-	const char *sheet = epub_zip_extract(&p->book->zip, index, &p->book->chapter_arena, EPUB_MAX_STYLESHEET, &size);
+	const char *sheet = ebook_member(p->book, path, &p->book->chapter_arena, EPUB_MAX_STYLESHEET, &size);
 	if (sheet && size) {
 		epub_css_add(&p->css, sheet, size);
 	}
@@ -406,7 +402,11 @@ static void add_image(parse_t *p, const epub_xml_t *x) {
 	const char *href = NULL;
 	size_t href_len = 0;
 	// epub_xml strips the namespace, so xlink:href arrives as href.
-	if (!epub_xml_attr(x, "src", &href, &href_len) && !epub_xml_attr(x, "href", &href, &href_len)) {
+	char record[32]; // the older Kindle files name a picture by its number
+	if (epub_xml_attr(x, "recindex", &href, &href_len) && href_len < 16) {
+		href_len = (size_t)snprintf(record, sizeof(record), "recindex:%.*s", (int)href_len, href);
+		href = record;
+	} else if (!epub_xml_attr(x, "src", &href, &href_len) && !epub_xml_attr(x, "href", &href, &href_len)) {
 		return;
 	}
 	if (!href_len) {
@@ -456,8 +456,32 @@ bool epub_parse_chapter(ebook_t *book, const char *xhtml) {
 			if (p.skip_depth > 0 || p.hidden_depth > 0) {
 				continue;
 			}
-			size_t len = epub_xml_unescape(decoded, sizeof(decoded), x.text, x.text_len);
-			if (!add_run(&p, decoded, len)) {
+			// In pieces: a paragraph longer than the buffer used to lose its end
+			// (R1 fork 1.5.9). A piece never ends inside an entity or a letter.
+			bool room = true;
+			for (size_t at = 0; at < x.text_len && room;) {
+				size_t piece = x.text_len - at;
+				if (piece > sizeof(decoded) - 1) {
+					piece = sizeof(decoded) - 1;
+					for (size_t back = 1; back < 13; back++) {
+						char c = x.text[at + piece - back];
+						if (c == ';') {
+							break;
+						}
+						if (c == '&') {
+							piece -= back;
+							break;
+						}
+					}
+					while (piece > 1 && ((unsigned char)x.text[at + piece] & 0xC0u) == 0x80u) {
+						piece--;
+					}
+				}
+				size_t len = epub_xml_unescape(decoded, sizeof(decoded), x.text + at, piece);
+				room = add_run(&p, decoded, len);
+				at += piece;
+			}
+			if (!room) {
 				break;
 			}
 			continue;
@@ -510,6 +534,17 @@ bool epub_parse_chapter(ebook_t *book, const char *xhtml) {
 				align = EBOOK_ALIGN_CENTRE;
 			} else if (css & EPUB_CSS_RIGHT) {
 				align = EBOOK_ALIGN_RIGHT;
+			}
+			// HTML's own way of saying it, which is all the older Kindle files have.
+			const char *said = NULL;
+			size_t said_len = 0;
+			if (align == EBOOK_ALIGN_DEFAULT) {
+				if (tag_is(&x, "center") ||
+					(epub_xml_attr(&x, "align", &said, &said_len) && said_len == 6 && strstr_n(said, 6, "center"))) {
+					align = EBOOK_ALIGN_CENTRE;
+				} else if (said && said_len == 5 && strstr_n(said, 5, "right")) {
+					align = EBOOK_ALIGN_RIGHT;
+				}
 			}
 
 			if (hidden || p.hidden_depth > 0) {

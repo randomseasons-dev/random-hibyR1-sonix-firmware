@@ -2,6 +2,7 @@
 #define BTSTACK_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stddef.h>
 
 // The player's own Bluetooth stack: one D-Bus connection that speaks to bluez
@@ -242,6 +243,14 @@ unsigned btstack_media_serial(void);
 // refused while a link is renegotiating, and a failure there says nothing about
 // what the device is playing.
 void btstack_refresh_media_status(const char *address);
+
+// R1 fork 1.5.8: only where the sender is in its track, for the play page while
+// it shows a phone's song. A call on the bus: from the worker.
+void btstack_refresh_media_position(const char *address);
+
+// That position in milliseconds, counted on from the last answer while the
+// sender plays. From a cache, safe on any thread.
+uint32_t btstack_media_position(void);
 
 // Empties both caches. For the sender going away: nothing is streaming, so the
 // last track is not what is playing.

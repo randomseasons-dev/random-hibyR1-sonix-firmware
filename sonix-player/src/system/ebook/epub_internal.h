@@ -40,6 +40,8 @@ struct ebook {
 	char *path;	 // the .epub on the card
 	char *title;
 	char *author;
+	char *series;	 // R1 fork 1.5.8: the series the book says it is in, or NULL
+	double series_number; // and its place there, 0 when it does not say
 	char *language; // dc:language as the OPF gives it, or NULL
 	bool rtl;		// the spine runs right to left (page-progression-direction)
 	char *opf_dir; // "OEBPS/" or "" -- what hrefs in the OPF are relative to

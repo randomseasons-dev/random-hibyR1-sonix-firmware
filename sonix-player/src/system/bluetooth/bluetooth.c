@@ -128,6 +128,7 @@ typedef enum {
 	JOB_RX_INFO,   // re-read what a device streaming to this one is sending
 	JOB_RX_CODEC,  // text: the codec to move the incoming stream onto
 	JOB_MEDIA,	   // text: an AVRCP member to send to that device
+	JOB_RX_POSITION, // R1 fork 1.5.8: where the sender is in its track
 	JOB_RECONNECT, // R1 fork 1.5.4: one more go back to the last device
 } job_type_t;
 
@@ -2453,6 +2454,11 @@ void bluetooth_power_down_stack(void) {
 	fprintf(stderr, "bluetooth: the boot-time stack is down, about %ld KB back\n", freed);
 }
 
+// R1 fork 1.5.8: see bluetooth_expect_receiver().
+static volatile bool g_expect_receiver;
+
+void bluetooth_expect_receiver(bool waiting) { g_expect_receiver = waiting; }
+
 static void do_power(bool on, bool deliberate) {
 	if (on) {
 		// The bring-up runs every time, not only when a daemon is missing: after
@@ -2484,10 +2490,15 @@ static void do_power(bool on, bool deliberate) {
 		// "turning on" line for all of it reads as a radio that never finished
 		// starting.
 		pthread_mutex_lock(&lock);
+		// Read before the flag goes down: the DAC starts, and stops waiting,
+		// the moment it does.
+		bool dac_first = g_expect_receiver;
 		g_busy = false;
 		pthread_mutex_unlock(&lock);
 
-		reconnect_last();
+		if (!dac_first) {
+			reconnect_last();
+		}
 		return;
 	}
 
@@ -2983,6 +2994,23 @@ bool bluetooth_receiver_track(bt_track_t *out) {
 	return have;
 }
 
+static bool queue_has(job_type_t type);
+
+double bluetooth_receiver_position(void) {
+	return btstack_media_position() / 1000.0;
+}
+
+void bluetooth_refresh_receiver_position(void) {
+	pthread_mutex_lock(&lock);
+	bool waiting = queue_has(JOB_RX_POSITION);
+	pthread_mutex_unlock(&lock);
+	if (waiting) {
+		return;
+	}
+	job_t job = {.type = JOB_RX_POSITION};
+	post_job(&job);
+}
+
 void bluetooth_receiver_set_codec(const char *codec) {
 	if (!codec || !codec[0]) {
 		return;
@@ -3263,6 +3291,13 @@ static void *bluetooth_worker(void *arg) {
 				refresh_devices();
 				break;
 
+			case JOB_RX_POSITION: {
+				char rx_mac[BT_MAC_MAX];
+				if (btstack_audio_source(rx_mac, sizeof(rx_mac))) {
+					btstack_refresh_media_position(rx_mac);
+				}
+				break;
+			}
 			case JOB_RECONNECT: {
 				// Only on a radio that is up, with no headphones already back.
 				char sink[BT_MAC_MAX];

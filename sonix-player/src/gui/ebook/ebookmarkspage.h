@@ -14,4 +14,7 @@ void ebookmarkspage_init(gui_config_t *cfg);
 // the corner button on the shelf calls.
 void ebookmarkspage_open(void);
 
+// One book's marks, straight from the shelf (R1 fork 1.5.8).
+void ebookmarkspage_open_book(const char *path, const char *name);
+
 #endif /* EBOOKMARKSPAGE_H */

@@ -63,6 +63,30 @@ void ebookcovers_want(uint32_t token, int from, int to);
 // the bookmarks list ask the same question of a scrolling list of tiles.
 void ebookcovers_want_visible(uint32_t token, lv_obj_t *view, lv_obj_t *const *items, int count, int32_t margin);
 
+// R1 fork 1.5.8: what the shelf asks of a run besides the covers. Given right
+// after ebookcovers_start(), before anything is wanted.
+//
+//   have      one byte per book: its cover is there already, do not fetch it.
+//   unknown   one byte per book: not in booklib yet. These are opened and
+//             written there, each once, after the covers that are wanted.
+//   spines    for those, the chapter the reading was left in, -1 for never.
+//   indexed   called on the UI thread after each of them; `left` says how many
+//             are still to come.
+//   extra     one more cover in a size of its own, first of all, handed to the
+//             cover callback as EBOOKCOVERS_EXTRA. Empty for none.
+//
+// Copies everything, like ebookcovers_start().
+#define EBOOKCOVERS_EXTRA (-2)
+typedef struct {
+	const uint8_t *have;
+	const uint8_t *unknown;
+	const int32_t *spines;
+	void (*indexed)(int index, int left);
+	const char *extra;
+	int extra_w, extra_h;
+} ebookcovers_plan_t;
+void ebookcovers_plan(uint32_t token, const ebookcovers_plan_t *plan);
+
 // Stops the run `token` named, and only that one. Returns immediately: the
 // worker stops between books, in its own time.
 //

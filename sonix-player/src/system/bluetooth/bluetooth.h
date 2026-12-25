@@ -310,6 +310,16 @@ int bluetooth_receiver_codecs(char out[][BT_CODEC_MAX], int max, char *selected,
 // has no track to name.
 bool bluetooth_receiver_track(bt_track_t *out);
 
+// R1 fork 1.5.8: where the sender is in that track, in seconds, counted on from
+// its last answer; and a request, on the worker, to ask it again.
+double bluetooth_receiver_position(void);
+void bluetooth_refresh_receiver_position(void);
+
+// R1 fork 1.5.8: the Bluetooth DAC is waiting for the radio to come up. While
+// it is, the radio does not go looking for the last headphones first: that can
+// take ten seconds, and with headphones connected the DAC cannot run.
+void bluetooth_expect_receiver(bool waiting);
+
 // Moves the incoming stream onto another of them. The link is renegotiated, so
 // the audio stops for a moment and comes back on the new codec.
 void bluetooth_receiver_set_codec(const char *codec);

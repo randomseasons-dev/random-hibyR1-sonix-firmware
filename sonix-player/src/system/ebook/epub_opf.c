@@ -455,6 +455,28 @@ bool epub_read_structure(ebook_t *book) {
 		if (epub_xml_is(&x, "meta")) {
 			const char *name, *content;
 			size_t name_len, content_len;
+			// R1 fork 1.5.8: the series. Calibre writes it as name/content
+			// pairs, EPUB 3 as a collection with the number in a second
+			// element. The first one a book names is the one that counts.
+			if (epub_xml_attr(&x, "name", &name, &name_len) && epub_xml_attr(&x, "content", &content, &content_len)) {
+				char value[256];
+				value[epub_xml_unescape(value, sizeof(value), content, content_len)] = '\0';
+				if (name_len == 14 && strncmp(name, "calibre:series", 14) == 0 && value[0] && !book->series) {
+					book->series = arena_strdup(&book->book_arena, value);
+				} else if (name_len == 20 && strncmp(name, "calibre:series_index", 20) == 0) {
+					book->series_number = strtod(value, NULL);
+				}
+			} else if (!x.self_closing && epub_xml_attr(&x, "property", &name, &name_len)) {
+				if (name_len == 21 && strncmp(name, "belongs-to-collection", 21) == 0 && !book->series) {
+					book->series = element_text(book, &x);
+					continue;
+				}
+				if (name_len == 14 && strncmp(name, "group-position", 14) == 0 && book->series_number <= 0) {
+					char *number = element_text(book, &x);
+					book->series_number = number ? strtod(number, NULL) : 0;
+					continue;
+				}
+			}
 			if (epub_xml_attr(&x, "name", &name, &name_len) && name_len == 5 && strncmp(name, "cover", 5) == 0 &&
 				epub_xml_attr(&x, "content", &content, &content_len)) {
 				cover_id = arena_strndup(&book->book_arena, content, content_len);

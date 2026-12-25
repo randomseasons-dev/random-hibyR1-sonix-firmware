@@ -182,7 +182,7 @@ static void announce(quickpanel_button_t button, bool on) {
 	} else {
 		snprintf(text, sizeof(text), tr(on ? "quickpanel_state_on" : "quickpanel_state_off"), tr(button_tag[button]));
 	}
-	toast_plain(text);
+	toast_brief(text);
 }
 
 static uint8_t slots[QP_SLOT_COUNT];  // the grid, QP_BTN_NONE where it is empty

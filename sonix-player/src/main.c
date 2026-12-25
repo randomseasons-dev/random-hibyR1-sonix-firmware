@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "src/gui/nowplaying/cover.h"
+#include "src/system/ebook/booklib.h"
 #include "src/system/audio/envelope.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
@@ -2261,6 +2262,7 @@ int main(int argc, char **argv) {
 	// before anything opens them. The music library is not one of them.
 	cacheclean_after_update(gui_cfg.sd_root_path);
 	cover_set_cache_dir(gui_cfg.sd_root_path);
+	booklib_init(gui_cfg.sd_root_path);
 
 	// How loud each song is as it goes, for the player's Waveform page.
 	envelope_set_cache_dir(gui_cfg.sd_root_path);

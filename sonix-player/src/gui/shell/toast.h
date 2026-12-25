@@ -27,6 +27,8 @@ void toast_init(gui_config_t *cfg);
 void toast_success(const char *text);
 void toast_error(const char *text);
 void toast_plain(const char *text);
+// The plain card, up a little less: what a control centre switch says it did.
+void toast_brief(const char *text);
 
 // The same green card with a glyph the caller picks, for a confirmation whose
 // own symbol says more than a tick does: a bookmark saved wears a bookmark.

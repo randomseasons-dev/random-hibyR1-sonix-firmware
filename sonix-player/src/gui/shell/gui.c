@@ -26,6 +26,7 @@
 #include "src/gui/library/audiobookextras.h"
 #include "src/gui/library/audiobooks.h"
 #include "src/gui/settings/devoptions.h"
+#include "src/gui/ebook/bookstats.h"
 #include "src/gui/ebook/ebookmarkspage.h"
 #include "src/gui/ebook/ebookpage.h"
 #include "src/gui/ebook/ebookreader.h"
@@ -699,6 +700,7 @@ void gui_init(gui_config_t *cfg) {
 	// before ebookpage: its corner button opens the bookmarks
 	ebookmarkspage_init(cfg);
 	ebooksettings_init(cfg); // likewise: the other corner button opens this
+	bookstats_init(cfg);
 	ebookpage_init(cfg);
 	morepage_init(cfg);
 	textview_init(cfg);	 // before filespage: a text file tapped there opens here

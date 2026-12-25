@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
+#include "src/system/ebook/booklib.h"
 #include "src/system/ebook/ebook.h"
 #include "src/gui/shell/gui.h"
 #include "src/system/core/utils.h"
@@ -29,6 +31,14 @@ typedef struct {
 	pthread_cond_t wake;
 	int want_from, want_to;
 	bool stopping;
+
+	// See ebookcovers_plan(). Under the same lock.
+	uint8_t *unknown;
+	int32_t *spines;
+	int unknown_left;
+	void (*indexed)(int index, int left);
+	char extra[256];
+	int extra_w, extra_h;
 } covers_job_t;
 
 typedef struct {
@@ -70,17 +80,27 @@ static void job_destroy(covers_job_t *job) {
 	pthread_cond_destroy(&job->wake);
 	free(job->files);
 	free(job->done);
+	free(job->unknown);
+	free(job->spines);
 	free(job);
 }
 
 // The next book to read: the first one in the wanted range that has not been
 // done. Waits when there is none, and returns -1 when the run is over.
-static int next_index(covers_job_t *job) {
+//
+// With covers nobody is waiting for, a book booklib does not know yet:
+// `index_only` says so.
+static int next_index(covers_job_t *job, bool *index_only) {
+	*index_only = false;
 	pthread_mutex_lock(&job->lock);
 	for (;;) {
 		if (job->stopping || job->gen != covers_gen) {
 			pthread_mutex_unlock(&job->lock);
 			return -1;
+		}
+		if (job->extra[0]) {
+			pthread_mutex_unlock(&job->lock);
+			return EBOOKCOVERS_EXTRA;
 		}
 		int from = job->want_from < 0 ? 0 : job->want_from;
 		int to = job->want_to >= job->count ? job->count - 1 : job->want_to;
@@ -91,7 +111,78 @@ static int next_index(covers_job_t *job) {
 				return i;
 			}
 		}
+		// Not before the page has said what it shows: its covers come first.
+		for (int i = 0; job->unknown_left > 0 && job->want_to >= 0 && i < job->count; i++) {
+			if (job->unknown[i]) {
+				job->unknown[i] = 0;
+				job->unknown_left--;
+				*index_only = true;
+				pthread_mutex_unlock(&job->lock);
+				return i;
+			}
+		}
 		pthread_cond_wait(&job->wake, &job->lock);
+	}
+}
+
+typedef struct {
+	uint32_t gen;
+	int index, left;
+	void (*indexed)(int index, int left);
+} indexed_result_t;
+
+static void indexed_ready(void *user) {
+	indexed_result_t *result = user;
+	if (result && result->gen == covers_gen && result->indexed) {
+		result->indexed(result->index, result->left);
+	}
+	free(result);
+}
+
+// Opens one book for what it says about itself and writes that down. A book
+// that does not open is written down too, without a title, so it is not tried
+// again on every visit.
+static void index_book(covers_job_t *job, int index, const char *path) {
+	struct stat st;
+	if (stat(path, &st) != 0) {
+		return; // gone, or the card is
+	}
+	book_info_t info;
+	memset(&info, 0, sizeof(info));
+	snprintf(info.file, sizeof(info.file), "%s", job->files[index]);
+	info.size = (long long)st.st_size;
+	info.mtime = (long long)st.st_mtime;
+	// On the card's file system the change time is when the file was put there.
+	info.added = (long long)(st.st_ctime > st.st_mtime ? st.st_ctime : st.st_mtime);
+
+	ebook_t *book = ebook_open(path);
+	if (book) {
+		snprintf(info.title, sizeof(info.title), "%s", ebook_title(book));
+		snprintf(info.author, sizeof(info.author), "%s", ebook_author(book));
+		snprintf(info.series, sizeof(info.series), "%s", ebook_series(book));
+		info.number = ebook_series_number(book);
+		int32_t spine = job->spines ? job->spines[index] : -1;
+		if (spine >= 0) {
+			info.last_read = 1;
+			uint64_t total = ebook_book_weight(book);
+			if (total && (uint32_t)spine < ebook_spine_count(book)) {
+				info.percent = (int)(ebook_weight_before(book, (uint32_t)spine) * 100u / total);
+			}
+		}
+		ebook_close(book);
+	}
+	booklib_index(&info);
+
+	indexed_result_t *result = calloc(1, sizeof(*result));
+	if (!result) {
+		return;
+	}
+	result->gen = job->gen;
+	result->index = index;
+	result->left = job->unknown_left; // only this thread changes it once it runs
+	result->indexed = job->indexed;
+	if (job->gen != covers_gen || !gui_post(indexed_ready, result)) {
+		free(result);
 	}
 }
 
@@ -100,13 +191,31 @@ static void *worker_main(void *arg) {
 	thread_be_background("ebookcovers");
 
 	for (;;) {
-		int index = next_index(job);
-		if (index < 0) {
+		bool index_only = false;
+		int index = next_index(job, &index_only);
+		if (index < 0 && index != EBOOKCOVERS_EXTRA) {
 			break;
 		}
 
 		char path[800];
-		snprintf(path, sizeof(path), "%s/%s", job->dir, job->files[index]);
+		if (index_only) {
+			snprintf(path, sizeof(path), "%s/%s", job->dir, job->files[index]);
+			index_book(job, index, path);
+			continue;
+		}
+		int box_w = job->box_w, box_h = job->box_h;
+		char file[256];
+		if (index == EBOOKCOVERS_EXTRA) {
+			pthread_mutex_lock(&job->lock);
+			memcpy(file, job->extra, sizeof(file));
+			job->extra[0] = '\0';
+			pthread_mutex_unlock(&job->lock);
+			box_w = job->extra_w;
+			box_h = job->extra_h;
+		} else {
+			memcpy(file, job->files[index], sizeof(file));
+		}
+		snprintf(path, sizeof(path), "%s/%s", job->dir, file);
 
 		covers_result_t *result = calloc(1, sizeof(*result));
 		if (!result) {
@@ -120,7 +229,7 @@ static void *worker_main(void *arg) {
 		// and a picture decoded.
 		char title[256];
 		bool has_cover = false;
-		if (cover_book_cached(path, job->box_w, job->box_h, &result->cover, &has_cover, title, sizeof(title))) {
+		if (cover_book_cached(path, box_w, box_h, &result->cover, &has_cover, title, sizeof(title))) {
 			result->has_cover = has_cover;
 		} else {
 			uint32_t size = 0;
@@ -130,21 +239,21 @@ static void *worker_main(void *arg) {
 				// three-thousand pixel cover never exists at three thousand
 				// pixels.
 				result->has_cover =
-					cover_load_image_memory(bytes, size, job->box_w, job->box_h, COVER_FIT_COVER, &result->cover);
+					cover_load_image_memory(bytes, size, box_w, box_h, COVER_FIT_COVER, &result->cover);
 				// A decode that failed is not kept: the budget it ran into is a
 				// share of the memory free at that moment, and a minute later
 				// the same cover may decode.
 				if (result->has_cover) {
-					cover_book_store(path, job->box_w, job->box_h, &result->cover, title);
+					cover_book_store(path, box_w, box_h, &result->cover, title);
 				}
 			} else if (title[0]) {
 				// The book opened and has no cover. An empty title as well is a
 				// book that may not have opened at all, and is asked again.
-				cover_book_store(path, job->box_w, job->box_h, NULL, title);
+				cover_book_store(path, box_w, box_h, NULL, title);
 			}
 			free(bytes);
 		}
-		snprintf(result->title, sizeof(result->title), "%s", title[0] ? title : job->files[index]);
+		snprintf(result->title, sizeof(result->title), "%s", title[0] ? title : file);
 
 		if (job->gen != covers_gen || !gui_post(covers_ready, result)) {
 			// The page went away while this book was being read, or the queue
@@ -177,6 +286,37 @@ void ebookcovers_stop(uint32_t token) {
 		pthread_mutex_unlock(&current_job->lock);
 		current_job = NULL;
 	}
+}
+
+void ebookcovers_plan(uint32_t token, const ebookcovers_plan_t *plan) {
+	if (token != covers_gen || !current_job || !plan) {
+		return;
+	}
+	covers_job_t *job = current_job;
+	size_t count = (size_t)job->count;
+	pthread_mutex_lock(&job->lock);
+	if (plan->have) {
+		memcpy(job->done, plan->have, count);
+	}
+	if (plan->unknown && plan->indexed && !job->unknown) {
+		job->unknown = malloc(count);
+		job->spines = calloc(count, sizeof(job->spines[0]));
+		if (job->unknown && job->spines) {
+			memcpy(job->unknown, plan->unknown, count);
+			for (size_t i = 0; i < count; i++) {
+				job->spines[i] = plan->spines ? plan->spines[i] : -1;
+				job->unknown_left += job->unknown[i] != 0;
+			}
+			job->indexed = plan->indexed;
+		}
+	}
+	if (plan->extra) {
+		snprintf(job->extra, sizeof(job->extra), "%s", plan->extra);
+		job->extra_w = plan->extra_w;
+		job->extra_h = plan->extra_h;
+	}
+	pthread_cond_signal(&job->wake);
+	pthread_mutex_unlock(&job->lock);
 }
 
 void ebookcovers_want(uint32_t token, int from, int to) {

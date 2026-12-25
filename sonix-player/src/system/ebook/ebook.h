@@ -98,6 +98,9 @@ void ebook_close(ebook_t *book);
 
 const char *ebook_title(const ebook_t *book);
 const char *ebook_author(const ebook_t *book);
+// R1 fork 1.5.8: the series, "" for none, and the book's number in it, 0 for none.
+const char *ebook_series(const ebook_t *book);
+double ebook_series_number(const ebook_t *book);
 const char *ebook_path(const ebook_t *book);
 
 // A book whose dc:language is Japanese ("ja", "ja-JP"). It is set in the

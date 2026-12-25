@@ -1,7 +1,9 @@
 #include "ebookfonts.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #include "src/gui/fonts/fonts.h"
@@ -10,7 +12,7 @@
 // The firmware's own copy, then the card's.
 #define EBOOK_FONT_DIR SONIX_RESOURCE_DIR "/fonts/ebook"
 // The interface's Japanese faces, which a Japanese book is set in.
-#define JAPANESE_FONT_DIR SONIX_RESOURCE_DIR "/fonts"
+#define JAPANESE_FONT_DIR SONIX_RESOURCE_DIR "/fonts" // and the interface's own
 
 // The four files, in the order ebookfonts_face() falls back through.
 typedef enum {
@@ -37,7 +39,102 @@ static const char *const JAPANESE_FILES[FACE_COUNT] = {
 	NULL,
 };
 
+static const char *const LITERATA_FILES[FACE_COUNT] = {
+	"Literata-Regular.ttf",
+	"Literata-Italic.ttf",
+	"Literata-Bold.ttf",
+	"Literata-BoldItalic.ttf",
+};
+
+static const char *const SANS_FILES[FACE_COUNT] = {
+	"default.otf",
+	NULL,
+	"bold.otf",
+	NULL,
+};
+
+// The reader's own, found by custom_find().
+#define CUSTOM_DIR "Fonts"
+static char custom_names[FACE_COUNT][256];
+static const char *custom_files[FACE_COUNT];
+
 static const char *const *face_files = FACE_FILES;
+
+static bool has_word(const char *name, const char *word) {
+	size_t len = strlen(word);
+	for (; *name; name++) {
+		if (strncasecmp(name, word, len) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static face_t face_of(const char *name) {
+	bool bold = has_word(name, "bold") && !has_word(name, "semibold") && !has_word(name, "extrabold");
+	bool italic = has_word(name, "italic") || has_word(name, "oblique");
+	return bold ? (italic ? FACE_BOLD_ITALIC : FACE_BOLD) : italic ? FACE_ITALIC : FACE_REGULAR;
+}
+
+// How much of a file's name is the family's: up to the last '-', or to the
+// extension when there is none.
+static size_t family_length(const char *name) {
+	const char *dash = strrchr(name, '-');
+	const char *dot = strrchr(name, '.');
+	return dash ? (size_t)(dash - name) : dot ? (size_t)(dot - name) : strlen(name);
+}
+
+// The first upright face by name, then its relatives. A folder with no upright
+// one gives its first file, whatever it is.
+static bool custom_find(const char *sd_root) {
+	memset(custom_files, 0, sizeof(custom_files));
+	char dir[600];
+	snprintf(dir, sizeof(dir), "%s/" CUSTOM_DIR, sd_root ? sd_root : "");
+	char first[256] = "", regular[256] = "";
+	DIR *d = opendir(dir);
+	if (!d) {
+		return false;
+	}
+	struct dirent *de;
+	for (int pass = 0; pass < 2; pass++) {
+		while ((de = readdir(d)) != NULL) {
+			const char *name = de->d_name;
+			size_t len = strlen(name);
+			if (name[0] == '.' || len < 5 || len >= sizeof(first) ||
+				(strcasecmp(name + len - 4, ".ttf") != 0 && strcasecmp(name + len - 4, ".otf") != 0)) {
+				continue;
+			}
+			if (pass == 0) {
+				if (!first[0] || strcasecmp(name, first) < 0) {
+					memcpy(first, name, len + 1);
+				}
+				if (face_of(name) == FACE_REGULAR && (!regular[0] || strcasecmp(name, regular) < 0)) {
+					memcpy(regular, name, len + 1);
+				}
+				continue;
+			}
+			face_t which = face_of(name);
+			size_t family = family_length(regular);
+			if (which != FACE_REGULAR && family_length(name) == family && strncasecmp(name, regular, family) == 0) {
+				memcpy(custom_names[which], name, len + 1);
+				custom_files[which] = custom_names[which];
+			}
+		}
+		if (pass == 0) {
+			if (!first[0]) {
+				break;
+			}
+			memcpy(regular, regular[0] ? regular : first, sizeof(regular));
+			memcpy(custom_names[FACE_REGULAR], regular, sizeof(regular));
+			custom_files[FACE_REGULAR] = custom_names[FACE_REGULAR];
+			rewinddir(d);
+		}
+	}
+	closedir(d);
+	return custom_files[FACE_REGULAR] != NULL;
+}
+
+bool ebookfonts_custom_present(const char *sd_root) { return custom_find(sd_root); }
 
 static char font_dir[512];
 static lv_font_t *faces[FACE_COUNT];
@@ -48,6 +145,23 @@ static lv_font_t *faces[FACE_COUNT];
 static bool tried[FACE_COUNT];
 static int current_size = 20;
 static bool have_regular;
+
+// Wider gaps between words. LVGL styles the space between letters and between
+// lines but not between words, so the space itself is made wider, as the font
+// tells how wide it is. A line then still breaks after it, with nothing left
+// over at the start of the next one.
+static int word_space;
+static bool (*font_glyph)(const lv_font_t *, lv_font_glyph_dsc_t *, uint32_t, uint32_t);
+
+void ebookfonts_set_word_space(int steps) { word_space = steps; }
+
+static bool spaced_glyph(const lv_font_t *font, lv_font_glyph_dsc_t *dsc, uint32_t letter, uint32_t next) {
+	bool found = font_glyph(font, dsc, letter, next);
+	if (found && letter == ' ') {
+		dsc->adv_w = (uint16_t)(dsc->adv_w + word_space * current_size / 5);
+	}
+	return found;
+}
 
 static lv_font_t *open_face(face_t which, int size) {
 	if (!face_files[which]) {
@@ -73,6 +187,15 @@ static lv_font_t *open_face(face_t which, int size) {
 		font->line_height = size * 3 / 2;
 		font->base_line = size * 37 / 100;
 	}
+	if (font) {
+		font_glyph = font->get_glyph_dsc; // the same one for every FreeType font
+		font->get_glyph_dsc = spaced_glyph;
+	}
+	// A font of the reader's may lack letters the book has: those come from the
+	// interface's.
+	if (font && face_files == custom_files) {
+		font->fallback = &font_ui_20;
+	}
 	return font;
 }
 
@@ -87,10 +210,63 @@ static void close_faces(void) {
 	have_regular = false;
 }
 
-bool ebookfonts_open(const char *sd_root, int size, bool japanese) {
+static lv_font_t *samples[EBOOKFONT_COUNT];
+
+const lv_font_t *ebookfonts_sample(const char *sd_root, ebookfont_t family, int size) {
+	if (family == EBOOKFONT_SANS || family >= EBOOKFONT_COUNT) {
+		return NULL; // the interface has it open already
+	}
+	if (!samples[family]) {
+		char path[900];
+		if (family == EBOOKFONT_CUSTOM) {
+			if (!custom_find(sd_root)) {
+				return NULL;
+			}
+			snprintf(path, sizeof(path), "%s/" CUSTOM_DIR "/%s", sd_root, custom_files[FACE_REGULAR]);
+		} else {
+			snprintf(path, sizeof(path), EBOOK_FONT_DIR "/%s",
+					 family == EBOOKFONT_LITERATA ? LITERATA_FILES[0] : FACE_FILES[0]);
+		}
+		if (access(path, R_OK) == 0) {
+			samples[family] = lv_freetype_font_create(path, LV_FREETYPE_FONT_RENDER_MODE_BITMAP, (uint32_t)size,
+													  LV_FREETYPE_FONT_STYLE_NORMAL);
+		}
+	}
+	return samples[family];
+}
+
+void ebookfonts_samples_close(void) {
+	for (int i = 0; i < EBOOKFONT_COUNT; i++) {
+		if (samples[i]) {
+			lv_freetype_font_delete(samples[i]);
+			samples[i] = NULL;
+		}
+	}
+}
+
+bool ebookfonts_open(const char *sd_root, int size, bool japanese, ebookfont_t family) {
 	ebookfonts_close();
 
 	current_size = size > 0 ? size : 20;
+	if (!japanese && family != EBOOKFONT_BOOKERLY) {
+		if (family == EBOOKFONT_LITERATA) {
+			face_files = LITERATA_FILES;
+			snprintf(font_dir, sizeof(font_dir), "%s", EBOOK_FONT_DIR);
+		} else if (family == EBOOKFONT_SANS) {
+			face_files = SANS_FILES;
+			snprintf(font_dir, sizeof(font_dir), "%s", JAPANESE_FONT_DIR);
+		} else if (custom_find(sd_root)) {
+			face_files = custom_files;
+			snprintf(font_dir, sizeof(font_dir), "%s/" CUSTOM_DIR, sd_root);
+		}
+		if (font_dir[0]) {
+			faces[FACE_REGULAR] = open_face(FACE_REGULAR, current_size);
+			have_regular = faces[FACE_REGULAR] != NULL;
+			if (have_regular) {
+				return true;
+			}
+		}
+	}
 	face_files = japanese ? JAPANESE_FILES : FACE_FILES;
 
 	snprintf(font_dir, sizeof(font_dir), "%s", japanese ? JAPANESE_FONT_DIR : EBOOK_FONT_DIR);

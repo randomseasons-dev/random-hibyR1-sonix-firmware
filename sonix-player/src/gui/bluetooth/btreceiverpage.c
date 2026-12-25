@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
+#include "src/gui/shell/iconpacks.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/popover.h"
@@ -31,6 +33,19 @@ static unsigned last_serial = (unsigned)-1;
 static lv_color_t status_normal_color;
 static bool shown;
 
+// R1 fork 1.5.8: asked for while the radio was off or still starting. The
+// switch stays on, the page says Bluetooth is starting, and the DAC follows by
+// itself once the radio is up.
+#define WAIT_FOR_RADIO_MS 30000
+static bool waiting;
+static uint32_t waiting_since;
+
+// A line with nothing to say takes no room, so the words sit under the icon.
+static void set_line(lv_obj_t *label, const char *text) {
+	lv_label_set_text(label, text);
+	lv_obj_set_hidden(label, !text[0]);
+}
+
 // ---------------------------------------------------------------------------
 
 // "44100" -> "44,1 kHz". The rates that divide evenly lose the decimal: 48 kHz
@@ -52,7 +67,7 @@ static void refresh(void) {
 	// R1 fork 1.4.5: the switch shows whether the receiver is on, and
 	// Disconnect shows while a phone is connected to it.
 	bool on = bluetooth_receiver_profile_on();
-	if (on) {
+	if (on || waiting) {
 		lv_obj_add_state(rx_switch, LV_STATE_CHECKED);
 	} else {
 		lv_obj_remove_state(rx_switch, LV_STATE_CHECKED);
@@ -62,10 +77,9 @@ static void refresh(void) {
 		lv_label_set_text_fmt(codec_label, tr("btreceiver_codec_button"), "\xE2\x80\x94");
 		lv_obj_set_style_text_color(status_label, status_normal_color, 0);
 		lv_obj_set_hidden(title_label, true);
-		lv_label_set_text(device_label, "");
-		lv_label_set_text(format_label, "");
-		// R1 fork 1.5.3: with the radio off the tab stays, and says what to do.
-		lv_label_set_text(status_label, tr(bluetooth_get_enabled() ? "btreceiver_off_note" : "btreceiver_turn_on_bt"));
+		set_line(device_label, "");
+		set_line(format_label, "");
+		lv_label_set_text(status_label, tr(waiting ? "btreceiver_radio_starting" : "btreceiver_off_note"));
 		return;
 	}
 
@@ -78,8 +92,8 @@ static void refresh(void) {
 	lv_obj_set_hidden(title_label, true);
 
 	if (st.error[0]) {
-		lv_label_set_text(device_label, st.device);
-		lv_label_set_text(format_label, "");
+		set_line(device_label, st.device);
+		set_line(format_label, "");
 		lv_label_set_text(status_label, st.error);
 		lv_obj_set_style_text_color(status_label, lv_color_make(224, 27, 36), 0);
 		return;
@@ -91,8 +105,8 @@ static void refresh(void) {
 		// has gone, and showing it would read as one that is arriving.
 		char name[BT_NAME_MAX];
 		bool source = bluetooth_receiver_device(NULL, 0, name, sizeof(name));
-		lv_label_set_text(device_label, source ? name : "");
-		lv_label_set_text(format_label, "");
+		set_line(device_label, source ? name : "");
+		set_line(format_label, "");
 		// R1 fork 1.4.6: held back while this player plays its own music.
 		if (!source) {
 			// R1 fork 1.4.12: the name to look for, which is the whole of what
@@ -104,7 +118,7 @@ static void refresh(void) {
 		return;
 	}
 
-	lv_label_set_text(device_label, st.device);
+	set_line(device_label, st.device);
 
 	// The codec and the rate, which is the whole of what this page is for: the
 	// sender chose both and this is the only place the choice is visible.
@@ -116,7 +130,7 @@ static void refresh(void) {
 	} else {
 		snprintf(text, sizeof(text), "%s", rate);
 	}
-	lv_label_set_text(format_label, text);
+	set_line(format_label, text);
 
 	// What the sender says it is playing, when it says anything. A phone
 	// streaming from a music app names the track over AVRCP; a laptop sending
@@ -171,11 +185,51 @@ static void start_if_sender(void) {
 }
 
 static void receiver_off(void);
+static void receiver_on(void);
+
+static void wait_end(void) {
+	waiting = false;
+	bluetooth_expect_receiver(false);
+	last_serial = (unsigned)-1;
+}
+
+// The radio the DAC waits for: up, it starts; off again, or not up in time, the
+// switch goes back.
+static void wait_check(void) {
+	if (!bluetooth_get_enabled()) {
+		wait_end();
+		return;
+	}
+	bool timed_out = lv_tick_elaps(waiting_since) >= WAIT_FOR_RADIO_MS;
+	if (bluetooth_busy() && !timed_out) {
+		return;
+	}
+	bool up = !bluetooth_busy() && bluetooth_get_state() != BT_STATE_OFF;
+	wait_end();
+	if (!up) {
+		gui_notify_popup("btreceiver_radio_failed");
+	} else if (bluetooth_audio_active()) {
+		gui_notify_popup("bt_disconnect_headphones_first");
+	} else {
+		receiver_on();
+	}
+}
+
+static void wait_begin(void) {
+	waiting = true;
+	waiting_since = lv_tick_get();
+	bluetooth_expect_receiver(true);
+	last_serial = (unsigned)-1;
+	lv_timer_resume(poll_timer);
+}
 
 static void poll_cb(lv_timer_t *timer) {
 	(void)timer;
 	// R1 fork 1.4.5: this poll also runs with the tab hidden while the
 	// receiver is on, so a phone that connects later still starts streaming.
+	if (waiting) {
+		wait_check();
+	}
 	bool on = bluetooth_receiver_profile_on();
 	if (on && !bluetooth_get_enabled()) {
 		// The Bluetooth switch went off (the control centre, the power menu):
@@ -183,7 +237,7 @@ static void poll_cb(lv_timer_t *timer) {
 		receiver_off();
 		on = false;
 	}
-	if (!on && !shown) {
+	if (!on && !shown && !waiting) {
 		lv_timer_pause(poll_timer);
 		return;
 	}
@@ -201,7 +255,7 @@ static void poll_cb(lv_timer_t *timer) {
 	// rather than by anything here, and it is carried in the receiver's stream
 	// serial: without it a track change on the phone would not redraw the page.
 	unsigned now = btreceiver_serial() + bluetooth_devices_serial() + bluetooth_receiver_stream_serial() +
-				   (st.streaming ? 1u : 0u) + (on ? 2u : 0u) + (bluetooth_get_enabled() ? 4u : 0u);
+				   (st.streaming ? 1u : 0u) + (on ? 2u : 0u) + (bluetooth_get_enabled() ? 4u : 0u) + (waiting ? 8u : 0u);
 	if (now == last_serial) {
 		return;
 	}
@@ -286,21 +340,50 @@ static void receiver_off(void) {
 	last_serial = (unsigned)-1;
 }
 
+static void turn_on_radio_cb(void *user) {
+	(void)user;
+	if (!bluetooth_get_enabled()) {
+		bluetooth_expect_receiver(true); // before the radio starts, which reads it
+		bluetooth_set_enabled(true);
+	}
+	wait_begin();
+	refresh();
+}
+
 static void switch_cb(lv_event_t *e) {
 	(void)e;
 	bool want = lv_obj_has_state(rx_switch, LV_STATE_CHECKED);
+	if (!want && waiting) {
+		wait_end();
+		refresh();
+		return;
+	}
 	if (want == bluetooth_receiver_profile_on()) {
 		return;
 	}
 	if (want) {
-		// Not with the radio off, and not with headphones on the other end:
-		// then this device is the source, the opposite arrangement, and there
-		// is nothing for a phone to stream into.
-		if (!bluetooth_available() || !bluetooth_get_enabled() || bluetooth_busy()) {
+		if (!bluetooth_available()) {
 			lv_obj_remove_state(rx_switch, LV_STATE_CHECKED);
-			gui_notify_popup("bt_tab_receiver_radio_off");
+			gui_notify_popup("bt_bluetooth_not_available");
 			return;
 		}
+		// R1 fork 1.5.8: with the radio off, the question is whether to turn it
+		// on; the switch goes on with the answer. While it is still starting
+		// there is nothing to ask: the DAC waits for it.
+		if (!bluetooth_get_enabled()) {
+			lv_obj_remove_state(rx_switch, LV_STATE_CHECKED);
+			confirm_show("btreceiver_ask_radio", "btreceiver_ask_radio_note", "btreceiver_ask_radio_ok",
+						 turn_on_radio_cb, NULL);
+			return;
+		}
+		if (bluetooth_busy()) {
+			wait_begin();
+			refresh();
+			return;
+		}
+		// Not with headphones on the other end: then this device is the source,
+		// the opposite arrangement, and there is nothing for a phone to stream
+		// into.
 		if (bluetooth_audio_active()) {
 			lv_obj_remove_state(rx_switch, LV_STATE_CHECKED);
 			gui_notify_popup("bt_disconnect_headphones_first");
@@ -348,14 +431,21 @@ void btreceiverpanel_exit(void) {
 	// receiver is on, so a phone that connects later still starts streaming.
 	shown = false;
 	last_serial = (unsigned)-1;
-	if (!bluetooth_receiver_profile_on()) {
+	if (!bluetooth_receiver_profile_on() && !waiting) {
 		lv_timer_pause(poll_timer);
 	}
 }
 
-bool btreceiverpanel_on(void) { return bluetooth_receiver_profile_on(); }
+bool btreceiverpanel_on(void) { return bluetooth_receiver_profile_on() || waiting; }
 
 bool btreceiverpanel_turn_off(void) {
+	if (waiting) {
+		wait_end();
+		if (rx_switch) {
+			refresh();
+		}
+		return true;
+	}
 	if (!bluetooth_receiver_profile_on()) {
 		return false;
 	}
@@ -366,6 +456,9 @@ bool btreceiverpanel_turn_off(void) {
 	return true;
 }
 
+// The Bluetooth picture of the icon set in use, as on the Wireless page.
+static void big_icon_refresh(void) { iconpacks_apply(big_icon, &icon_menu_bluetooth, LV_SCALE_NONE); }
+
 void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	(void)cfg;
 	// R1 fork 1.4.5: the receiver's own On/Off switch, at the top.
@@ -375,11 +468,8 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	// centres its children, and an object positioned by alignment leaves the
 	// flow and is measured as taking no space.
 	big_icon = lv_image_create(parent);
-	lv_image_set_src(big_icon, &icon_bluetooth_receiver_page);
-	// R1 fork 1.5.3: smaller (200 -> 120 px) and closer, so the details under
-	// it sit higher and are easier to read.
-	lv_obj_set_size(big_icon, 120, 120);
-	lv_image_set_inner_align(big_icon, LV_IMAGE_ALIGN_STRETCH);
+	big_icon_refresh();
+	iconpacks_register_refresh(big_icon_refresh);
 	lv_obj_set_style_margin_top(big_icon, 8, 0);
 
 	format_label = lv_label_create(parent);
@@ -389,7 +479,7 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_obj_set_style_text_align(format_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_set_style_text_font(format_label, &font_ui_24_bold, 0);
 	lv_obj_set_style_margin_top(format_label, 10, 0);
-	lv_label_set_text(format_label, "");
+	set_line(format_label, "");
 
 	device_label = lv_label_create(parent);
 	lv_obj_set_width(device_label, lv_pct(100));
@@ -398,7 +488,7 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_obj_add_style(device_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(device_label, &font_ui_24, 0);
 	lv_obj_set_style_margin_top(device_label, 6, 0);
-	lv_label_set_text(device_label, "");
+	set_line(device_label, "");
 
 	// The track the sender names, under the device it comes from. Hidden when
 	// there is nothing to name, so a laptop's system audio does not leave an
@@ -419,7 +509,7 @@ void btreceiverpanel_build(lv_obj_t *parent, gui_config_t *cfg) {
 	lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, 0);
 	lv_obj_add_style(status_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(status_label, &font_ui_24, 0);
-	lv_obj_set_style_margin_top(status_label, 6, 0);
+	lv_obj_set_style_margin_top(status_label, 10, 0);
 	lv_label_set_text(status_label, "");
 	status_normal_color = lv_obj_get_style_text_color(status_label, LV_PART_MAIN);
 

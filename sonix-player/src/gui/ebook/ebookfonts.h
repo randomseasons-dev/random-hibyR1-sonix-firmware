@@ -30,7 +30,32 @@
 // `japanese` sets the book in the interface's Japanese faces (Rodin, regular
 // and bold, from the firmware's fonts folder or the card's .local/fonts)
 // instead: Bookerly has no kana or kanji.
-bool ebookfonts_open(const char *sd_root, int size, bool japanese);
+//
+// `family` is the reader's choice (R1 fork 1.5.8). One whose files are missing
+// falls back to Bookerly.
+typedef enum {
+	EBOOKFONT_BOOKERLY = 0,
+	EBOOKFONT_LITERATA,
+	EBOOKFONT_SANS,	  // the interface's own, upright only
+	EBOOKFONT_CUSTOM, // the reader's, from the card: see ebookfonts_custom_present()
+	EBOOKFONT_COUNT,
+} ebookfont_t;
+bool ebookfonts_open(const char *sd_root, int size, bool japanese, ebookfont_t family);
+
+// Wider gaps between words: `steps` fifths of the text size added to every
+// space. The pages have to be laid out again after it.
+void ebookfonts_set_word_space(int steps);
+
+// A .ttf or .otf in the Fonts folder at the root of the card. Its italic and
+// bold are the files beside it whose names begin the same and say so
+// ("Name-Regular.ttf", "Name-Italic.ttf", "Name-Bold.ttf").
+bool ebookfonts_custom_present(const char *sd_root);
+
+// One size of a family's regular face, for the "Aa" on the settings panel. NULL
+// when it cannot be opened. Kept until ebookfonts_samples_close(), which comes
+// after the labels that use them are gone.
+const lv_font_t *ebookfonts_sample(const char *sd_root, ebookfont_t family, int size);
+void ebookfonts_samples_close(void);
 
 // Everything above, undone. Safe when nothing was opened.
 void ebookfonts_close(void);

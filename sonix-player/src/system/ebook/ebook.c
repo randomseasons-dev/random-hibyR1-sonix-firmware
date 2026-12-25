@@ -59,6 +59,8 @@ void ebook_close(ebook_t *book) {
 
 const char *ebook_title(const ebook_t *book) { return book && book->title ? book->title : ""; }
 const char *ebook_author(const ebook_t *book) { return book && book->author ? book->author : ""; }
+const char *ebook_series(const ebook_t *book) { return book && book->series ? book->series : ""; }
+double ebook_series_number(const ebook_t *book) { return book ? book->series_number : 0; }
 const char *ebook_path(const ebook_t *book) { return book && book->path ? book->path : ""; }
 
 bool ebook_is_japanese(const ebook_t *book) {

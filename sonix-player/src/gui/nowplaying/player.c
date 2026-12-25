@@ -40,6 +40,7 @@
 #include "src/system/playback/device_state.h"
 #include "src/system/remote/airplay.h"
 #include "src/system/remote/dlna.h"
+#include "src/system/bluetooth/bluetooth.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -224,6 +225,107 @@ static lv_obj_t *qobuz_badge;	   // the Qobuz mark, in the same corner
 static lv_obj_t *tidal_badge;	   // and the Tidal one, over it: only one ever shows
 static lv_obj_t *podcast_badge;	   // and the podcast one, third in the same place
 static bool live_mode;
+
+// ---------------------------------------------------------------------------
+// R1 fork 1.5.8: the song a phone or a computer plays through this player
+//
+// While the Bluetooth DAC runs, the page is about that song and not about the
+// track last played here. now_state_get() is device_state_get() with the
+// sender's title, artist, album, length and position put in its place, so
+// everything on the page that reads the state follows it.
+//
+// A song from a phone has no file on the card. For its words it gets a name to
+// go by: <card>/Bluetooth lyrics/<artist> - <title>, with the .lrc beside it
+// where that file would be. The extension is there only because the name of the
+// .lrc is the file's without its extension, and a title can hold a full stop.
+// ---------------------------------------------------------------------------
+
+#define BT_LYRICS_DIR "Bluetooth lyrics"
+#define BT_SONG_EXT ".bt"
+#define BT_POSITION_MS 3000
+
+static bool bt_song(void) { return btreceiver_is_active(); }
+
+// `in` as part of a file name the card's file system takes, cut to `max` bytes
+// between two characters.
+static void bt_name_part(const char *in, char *out, size_t max) {
+	size_t n = 0;
+	for (const unsigned char *c = (const unsigned char *)in; *c && n + 1 < max; c++) {
+		out[n++] = (char)(*c < 0x20 || strchr("\\/:*?\"<>|", *c) ? '_' : *c);
+	}
+	if (in[n]) {
+		while (n > 0 && ((unsigned char)in[n] & 0xC0) == 0x80) {
+			n--; // the cut was inside a character
+		}
+	}
+	while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '.')) {
+		n--;
+	}
+	out[n] = '\0';
+}
+
+static void bt_song_path(const bt_track_t *track, char *out, size_t size) {
+	out[0] = '\0';
+	const char *root = playlist_card_root();
+	if (!root || !root[0] || !track->title[0]) {
+		return;
+	}
+	char title[101];
+	char artist[101];
+	bt_name_part(track->title, title, sizeof(title));
+	bt_name_part(track->artist, artist, sizeof(artist));
+	snprintf(out, size, "%s/%s/%s%s%s%s", root, BT_LYRICS_DIR, artist, artist[0] ? " - " : "", title, BT_SONG_EXT);
+}
+
+// The folder those .lrc files go in, made when something is about to be looked
+// up and not before.
+static void bt_lyrics_folder(void) {
+	const char *root = playlist_card_root();
+	if (!bt_song() || !root || !root[0]) {
+		return;
+	}
+	char dir[600];
+	snprintf(dir, sizeof(dir), "%s/%s", root, BT_LYRICS_DIR);
+	mkdir(dir, 0755);
+}
+
+static void now_state_get(device_state_t *out) {
+	device_state_get(out);
+	if (!bt_song()) {
+		return;
+	}
+	btreceiver_state_t rx;
+	btreceiver_get_state(&rx);
+	bt_track_t track;
+	bool named = bluetooth_receiver_track(&track) && track.title[0];
+
+	out->live = false;
+	out->live_cover[0] = '\0';
+	out->status = bluetooth_receiver_playing() || (!named && rx.streaming) ? AUDIO_STATUS_PLAYING : AUDIO_STATUS_PAUSED;
+	out->stream_sample_rate = (int)rx.sample_rate;
+	out->stream_channels = (int)rx.channels;
+	out->current_file[0] = '\0';
+	out->progress_current_secs = 0;
+	out->progress_total_secs = 0;
+	memset(&out->metadata, 0, sizeof(out->metadata));
+	if (!named) {
+		snprintf(out->metadata.title, sizeof(out->metadata.title), "%s", rx.device);
+		snprintf(out->metadata.artist, sizeof(out->metadata.artist), "%s", tr("btreceiver_audio"));
+		return;
+	}
+	snprintf(out->metadata.title, sizeof(out->metadata.title), "%s", track.title);
+	snprintf(out->metadata.artist, sizeof(out->metadata.artist), "%s", track.artist);
+	snprintf(out->metadata.album, sizeof(out->metadata.album), "%s", track.album);
+	out->metadata.has_tags = true;
+	bt_song_path(&track, out->current_file, sizeof(out->current_file));
+	out->progress_current_secs = bluetooth_receiver_position();
+	if (track.duration_ms > 0) {
+		out->progress_total_secs = track.duration_ms / 1000.0;
+		if (out->progress_current_secs > out->progress_total_secs) {
+			out->progress_current_secs = out->progress_total_secs;
+		}
+	}
+}
 static bool live_transport_hidden; // prev/next taken away on a stream
 static bool live_custom_nav;	   // on a station from a list, where they change station
 
@@ -445,6 +547,48 @@ static void apply_live_mode(bool live) {
 	if (cover_placeholder_icon) {
 		lv_image_set_src(cover_placeholder_icon, live ? &icon_radio_player
 									: (audiobook_mode ? &icon_book_headphones : &icon_music_note));
+	}
+}
+
+// R1 fork 1.5.8: what a phone's song has no use for: the star, the menu and the
+// playing order belong to files and to the queue here. The bar and the clocks
+// stay when the phone gives the length, to be read and not dragged.
+//
+// Called on both sides of the modes above and below: `after` false hands
+// everything back when the phone's song is over, before those decide what they
+// want; true takes it away again after they have.
+static void apply_bt_song(bool after) {
+	static bool masked;
+	bool bt = bt_song();
+	if (!after) {
+		if (masked && !bt) {
+			masked = false;
+			lv_obj_t *const all[] = {fav_btn_obj, more_btn_obj, repeat_btn_obj, progress_slider, elapsed_label, remaining_label};
+			for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+				if (all[i]) {
+					lv_obj_set_hidden(all[i], false);
+				}
+			}
+			lv_obj_set_clickable(progress_slider, true);
+			audiobook_mode_valid = false;
+		}
+		return;
+	}
+	if (!bt || !progress_slider) {
+		return;
+	}
+	bt_track_t track;
+	bool timed = bluetooth_receiver_track(&track) && track.duration_ms > 0;
+	lv_obj_t *const all[] = {fav_btn_obj, more_btn_obj, repeat_btn_obj, progress_slider, elapsed_label, remaining_label};
+	for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+		bool hide = i < 3 || !timed;
+		if (all[i] && lv_obj_is_hidden(all[i]) != hide) {
+			lv_obj_set_hidden(all[i], hide);
+		}
+	}
+	if (!masked) {
+		masked = true;
+		lv_obj_set_clickable(progress_slider, false);
 	}
 }
 
@@ -725,6 +869,9 @@ static void apply_playback_status(audio_status_t status) {
 bool player_queue_position(int *position, int *count) {
 	*position = 0;
 	*count = 0;
+	if (bt_song()) {
+		return false; // the queue is the phone's
+	}
 	if (live_mode) {
 		int index;
 		int total;
@@ -763,7 +910,7 @@ static void update_queue_position(void) {
 
 	int count = playlist_count();
 	int index = playlist_current_index();
-	bool worth_saying = count > 1 && index >= 0 && !audiobook_mode && !dlna_owns_playback();
+	bool worth_saying = count > 1 && index >= 0 && !audiobook_mode && !dlna_owns_playback() && !bt_song();
 
 	if (!worth_saying) {
 		lv_label_set_text(queue_position_label, "");
@@ -1174,6 +1321,9 @@ static void paint_tint(void) {
 // speech is a flat stripe, and the nine hours would have to be decoded to find
 // that out.
 static bool playing_local_file(const device_state_t *state) {
+	if (bt_song()) {
+		return state->current_file[0] != '\0'; // its words are kept like a song's own
+	}
 	if (state->live || !state->current_file[0] || audiobook_is_playing()) {
 		return false;
 	}
@@ -1419,7 +1569,7 @@ static void *lyrics_worker(void *arg) {
 // Only a file on the card has words to show.
 static bool lyrics_available(void) {
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	return playing_local_file(&state);
 }
 
@@ -1511,6 +1661,10 @@ static void lyrics_repaint_lit(void) { lyrics_paint_line(lyrics_lit, true); }
 // finger has scrolled the words, the column comes back to it a few seconds
 // after the finger stops -- or, with the music paused, once it plays again:
 // until then the words stay where the finger left them.
+static bool lyrics_playing(void) {
+	return bt_song() ? bluetooth_receiver_playing() : audio_get_status() == AUDIO_STATUS_PLAYING;
+}
+
 static void lyrics_follow(double seconds) {
 	if (!lyrics_on_screen() || !lyrics_view || !lyrics_cur.synced || lyrics_cur.count == 0) {
 		return;
@@ -1537,7 +1691,7 @@ static void lyrics_follow(double seconds) {
 		return;
 	}
 	if (lyrics_user_until &&
-		((int32_t)(lv_tick_get() - lyrics_user_until) < 0 || audio_get_status() != AUDIO_STATUS_PLAYING)) {
+		((int32_t)(lv_tick_get() - lyrics_user_until) < 0 || !lyrics_playing())) {
 		return;
 	}
 	lyrics_user_until = 0;
@@ -1784,7 +1938,7 @@ static void lyrics_layout(void) {
 static void lyrics_commit(bool on) {
 	lyrics_wanted = on;
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	lyrics_allowed = on && playing_local_file(&state);
 	lyrics_now = lyrics_allowed && lyrics_loaded;
 	if (lyrics_now) {
@@ -1808,7 +1962,7 @@ static void lyrics_settle(void) {
 	lyrics_slide_to(now ? LYRICS_FULL : 0);
 	if (now) {
 		device_state_t state;
-		device_state_get(&state);
+		now_state_get(&state);
 		lyrics_follow(state.progress_current_secs);
 	}
 }
@@ -1832,7 +1986,7 @@ static bool lyrics_fetching; // one search at a time
 
 void player_lyrics_reload(const char *path) {
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (!path || strcmp(state.current_file, path) != 0) {
 		return;
 	}
@@ -1857,7 +2011,7 @@ static void lyrics_fetched(void *user) {
 		// The list is for the track it was asked about, over the player it was
 		// asked from; with either gone it is no longer wanted.
 		device_state_t state;
-		device_state_get(&state);
+		now_state_get(&state);
 		if (sheet_open && strcmp(state.current_file, job->path) == 0) {
 			lyricsearch_open(job->path, job->records, job->count);
 			job->records = NULL;
@@ -1924,7 +2078,7 @@ static void lyrics_wifi_wait_end(void) {
 static void lyrics_wifi_tick_cb(lv_timer_t *t) {
 	(void)t;
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	// Another track, or Wi-Fi switched off again: the search is no longer wanted.
 	if (!wifi_get_enabled() || strcmp(state.current_file, lyrics_wifi_path) != 0) {
 		lyrics_wifi_wait_end();
@@ -1947,7 +2101,7 @@ static void lyrics_wifi_tick_cb(lv_timer_t *t) {
 static void lyrics_enable_wifi_cb(void *user) {
 	(void)user;
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (!state.current_file[0] || !playing_local_file(&state)) {
 		return;
 	}
@@ -1995,7 +2149,7 @@ static void lyrics_search_run(void) {
 		return;
 	}
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (!state.current_file[0] || !playing_local_file(&state)) {
 		return;
 	}
@@ -2011,6 +2165,7 @@ static void lyrics_search_run(void) {
 	snprintf(job->artist, sizeof(job->artist), "%s", state.metadata.artist[0] ? state.metadata.artist : state.metadata.album_artist);
 	snprintf(job->album, sizeof(job->album), "%s", state.metadata.album);
 	job->duration = (int)(state.progress_total_secs + 0.5);
+	bt_lyrics_folder();
 	// R1 fork: no title or artist in the tags: "Artist - Title" from the name.
 	if (!job->title[0] || !job->artist[0]) {
 		lrclib_names_from_path(job->path, job->title, sizeof(job->title), job->artist, sizeof(job->artist));
@@ -2163,7 +2318,7 @@ static void lyrics_auto_done(void *user) {
 		lyrics_tried_mark(job->path);
 	}
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (strcmp(state.current_file, job->path) == 0) {
 		if (job->outcome == LYRICS_AUTO_SAVED) {
 			lyrics_path[0] = '\0'; // read again, from the .lrc now beside the file
@@ -2203,7 +2358,7 @@ static void lyrics_auto_maybe(const char *path) {
 		return;
 	}
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (strcmp(state.current_file, path) != 0 || !playing_local_file(&state) || lyrics_tried_has(path)) {
 		return;
 	}
@@ -2229,6 +2384,7 @@ static void lyrics_auto_maybe(const char *path) {
 		free(job); // nothing to search with, or no length to trust a match by
 		return;
 	}
+	bt_lyrics_folder();
 
 	pthread_t thread;
 	if (pthread_create(&thread, NULL, lyrics_auto_worker, job) != 0) {
@@ -2338,7 +2494,7 @@ static void lyrics_drag_cb(lv_event_t *e) {
 			if (opening) {
 				lyrics_progress_apply(1); // up, so the request below finds it on screen
 				device_state_t state;
-				device_state_get(&state);
+				now_state_get(&state);
 				lyrics_request(&state);
 				lyrics_follow(state.progress_current_secs);
 				// R1 fork: no words for this file: looked for now, once per file.
@@ -2368,7 +2524,7 @@ static void lyrics_drag_cb(lv_event_t *e) {
 // A tap on a timed line plays from where it is sung.
 static void lyrics_tap_cb(lv_event_t *e) {
 	(void)e;
-	if (lyrics_swiped || !lyrics_cur.synced || !lyrics_view) {
+	if (lyrics_swiped || !lyrics_cur.synced || !lyrics_view || bt_song()) { // a phone cannot be sent to a line
 		return;
 	}
 	lv_indev_t *indev = lv_indev_active();
@@ -2883,7 +3039,8 @@ static void apply_layout(void) {
 static void update_layout(const device_state_t *state) {
 	bool local = playing_local_file(state);
 	bool lyrics = lyrics_wanted && local;
-	bool studio = layout_choice == PLAYER_LAYOUT_PULSE && local;
+	// The waveform is drawn from the file, which a phone's song has not got.
+	bool studio = layout_choice == PLAYER_LAYOUT_PULSE && local && !bt_song();
 
 	if (studio == layout_studio_now && lyrics == lyrics_allowed) {
 		return;
@@ -2917,7 +3074,7 @@ static void update_layout(const device_state_t *state) {
 // then. Only with the screen on: with it off nobody sees the cover arrive, and
 // the decode would be battery spent on a guess.
 static void prefetch_next_cover(void) {
-	if (!power_screen_is_on() || live_mode) {
+	if (!power_screen_is_on() || live_mode || bt_song()) {
 		return;
 	}
 	char next[512];
@@ -3280,8 +3437,9 @@ static void refresh_now_playing(void) {
 	set_progress_label(0, 0);
 
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 
+	apply_bt_song(false);
 	apply_live_mode(state.live);
 	apply_connecting();
 	// Before anything is drawn: which arrangement this source gets decides
@@ -3291,8 +3449,9 @@ static void refresh_now_playing(void) {
 	// would have to be cleared on every route by which the track can change,
 	// and the first one forgotten leaves the player dressed as a podcast over
 	// a song.
-	apply_audiobook_mode(!state.live && audiobook_is_playing(),
+	apply_audiobook_mode(!state.live && !bt_song() && audiobook_is_playing(),
 						 !state.live && podcastcache_is_episode(state.current_file));
+	apply_bt_song(true);
 
 	if (state.live) {
 		// The station on top, what it says is on air underneath -- the same
@@ -3322,7 +3481,8 @@ static void refresh_now_playing(void) {
 
 	lyrics_request(&state);
 
-	refresh_cover(file);
+	// The phone does not send its cover: the plain note.
+	refresh_cover(bt_song() ? "" : file);
 	if (layout_studio_now) {
 		envelope_want(file);
 	}
@@ -3364,7 +3524,7 @@ static void tidal_favorites_changed(void) { gui_post(fav_refresh_async, NULL); }
 // the account.
 static long current_qobuz_track(void) {
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	return state.current_file[0] ? qobuzcache_track_id(state.current_file) : 0;
 }
 
@@ -3374,7 +3534,7 @@ static long current_qobuz_track(void) {
 // well not have.
 static bool podcast_current_feed(long long *id_out, podcast_feed_t *feed_out) {
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (state.live || !state.current_file[0]) {
 		return false;
 	}
@@ -3401,7 +3561,7 @@ static bool podcast_current_feed(long long *id_out, podcast_feed_t *feed_out) {
 
 static bool current_podcast_episode(void) {
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	return state.current_file[0] && podcastcache_is_episode(state.current_file);
 }
 
@@ -3418,7 +3578,7 @@ bool player_current_podcast_feed(long long *id_out, podcast_feed_t *feed_out) {
 // to believe a track comes from both.
 static long current_tidal_track(void) {
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	return state.current_file[0] ? tidalcache_track_id(state.current_file) : 0;
 }
 
@@ -3501,7 +3661,7 @@ static void update_fav_button(void) {
 		// star never filled in -- the tap wrote the right track to the
 		// database while the drawing looked up a different one.
 		device_state_t state;
-		device_state_get(&state);
+		now_state_get(&state);
 		starred = state.current_file[0] && library_fav_contains(state.current_file);
 	}
 
@@ -3579,7 +3739,7 @@ static void fav_btn_event_cb(lv_event_t *e) {
 	}
 
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (!state.current_file[0]) {
 		return;
 	}
@@ -3643,6 +3803,17 @@ static void update_format_label(const device_state_t *state) {
 			lv_label_set_text(format_label, now.codec);
 		} else {
 			lv_label_set_text(format_label, "");
+		}
+		return;
+	}
+
+	if (bt_song()) {
+		btreceiver_state_t rx;
+		btreceiver_get_state(&rx);
+		if (rx.codec[0] && rx.sample_rate > 0) {
+			lv_label_set_text_fmt(format_label, "%s %g kHz", rx.codec, rx.sample_rate / 1000.0);
+		} else {
+			lv_label_set_text(format_label, rx.codec);
 		}
 		return;
 	}
@@ -3877,7 +4048,7 @@ static void update_progress(void) {
 	}
 
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 
 	// The live source moves under the player: the station's own name comes
 	// with the connection, the on-air title arrives later and keeps changing,
@@ -3894,10 +4065,41 @@ static void update_progress(void) {
 			last_serial = serial;
 			// In or out of live: the whole display changes hands.
 			refresh_now_playing();
-			device_state_get(&state);
+			now_state_get(&state);
 		} else if (state.live && serial != last_serial) {
 			last_serial = serial;
 			refresh_live_texts(&state);
+		}
+	}
+
+	// R1 fork 1.5.8: the same for a phone's song: the receiver starting or
+	// ending, another song, or its name or length arriving a moment later.
+	bool bt = bt_song();
+	{
+		static bool was_bt;
+		static bt_track_t last;
+		bt_track_t track;
+		memset(&track, 0, sizeof(track));
+		if (bt) {
+			bluetooth_receiver_track(&track);
+		}
+		if (bt != was_bt || memcmp(&track, &last, sizeof(track)) != 0) {
+			bool had_length = last.duration_ms > 0;
+			was_bt = bt;
+			last = track;
+			refresh_now_playing();
+			now_state_get(&state);
+			// Looked for before the length was known, and not searched for that
+			// reason alone.
+			if (bt && !had_length && track.duration_ms > 0 && lyrics_loaded && lyrics_cur.count == 0) {
+				lyrics_auto_maybe(lyrics_path);
+			}
+		}
+		static uint32_t asked;
+		if (bt && sheet_open && power_screen_is_on() && state.status == AUDIO_STATUS_PLAYING &&
+			lv_tick_elaps(asked) >= BT_POSITION_MS) {
+			asked = lv_tick_get();
+			bluetooth_refresh_receiver_position();
 		}
 	}
 
@@ -3927,7 +4129,7 @@ static void update_progress(void) {
 	smooth_timer_sync();
 
 	set_progress_label(state.progress_current_secs, current_total_length);
-	if (state.status == AUDIO_STATUS_PLAYING && !state.live) {
+	if (state.status == AUDIO_STATUS_PLAYING && !state.live && !bt) {
 		device_state_read_ahead(state.progress_current_secs, state.progress_total_secs);
 	}
 	lyrics_request(&state);
@@ -3939,14 +4141,15 @@ static void update_progress(void) {
 	// time -- a flag raised at start would have to be cleared on every route
 	// by which the track can change, and the first one forgotten leaves the
 	// player dressed as a podcast over a song.
-	apply_audiobook_mode(!state.live && audiobook_is_playing(),
+	apply_audiobook_mode(!state.live && !bt && audiobook_is_playing(),
 						 !state.live && podcastcache_is_episode(state.current_file));
+	apply_bt_song(true);
 	update_format_label(&state); // the rate/bits settle shortly after the start
 
 	// The status LED follows playback promptly from here (the battery poll
 	// only comes round once a minute). Only writes when the colour changes.
 	// A podcast lights purple instead of the sample-rate colour.
-	led_update_playback(state.status == AUDIO_STATUS_PLAYING, state.stream_sample_rate,
+	led_update_playback((bt ? audio_get_status() : state.status) == AUDIO_STATUS_PLAYING, state.stream_sample_rate,
 						!state.live && podcastcache_is_episode(state.current_file),
 						!state.live && audio_get_dsd_multiple() > 0);
 
@@ -3990,6 +4193,10 @@ static void update_progress(void) {
 
 static void play_btn_event_cb(lv_event_t *e) {
 	(void)e;
+	if (btreceiver_key(BTRECEIVER_PLAY_PAUSE)) {
+		apply_playback_status(bluetooth_receiver_playing() ? AUDIO_STATUS_PLAYING : AUDIO_STATUS_PAUSED);
+		return;
+	}
 
 	// A live stream has no position to come back to, so this is a stop, not a
 	// pause: the connection goes, the station stays on screen, and pressing
@@ -4036,12 +4243,15 @@ static bool live_step(int step) {
 }
 
 void player_screen_prev(void) {
+	if (btreceiver_key(BTRECEIVER_PREV)) {
+		return;
+	}
 	if (live_step(-1)) {
 		return;
 	}
 
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 
 	// On a book these two are not "previous chapter" and "next chapter": they
 	// are ten seconds back and ten seconds on, which is what somebody who
@@ -4068,13 +4278,16 @@ void player_screen_prev(void) {
 }
 
 void player_screen_next(void) {
+	if (btreceiver_key(BTRECEIVER_NEXT)) {
+		return;
+	}
 	if (live_step(1)) {
 		return;
 	}
 
 	if (audiobook_mode || podcast_mode) {
 		device_state_t state;
-		device_state_get(&state);
+		now_state_get(&state);
 		int fwd = podcast_mode && !audiobook_mode ? podcast_skip_forward() : audiobook_skip_forward();
 		audiobook_seek_by((double)fwd, &state);
 		update_progress();
@@ -4127,7 +4340,7 @@ void player_key_next(void) {
 	// screen, episode change under the finger.
 	if (audiobook_mode) {
 		device_state_t state;
-		device_state_get(&state);
+		now_state_get(&state);
 		audiobook_seek_by((double)audiobook_skip_forward(), &state);
 		update_progress();
 		return;
@@ -4145,7 +4358,7 @@ void player_key_prev(void) {
 	}
 
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 
 	if (dlna_owns_playback()) {
 		// As elsewhere: within the first few seconds go back to the start,
@@ -4361,7 +4574,7 @@ void player_layout_set(player_layout_t layout) {
 	// must not put that arrangement up. What the setting does
 	// is change the answer update_layout() will give, so it is asked again.
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	update_layout(&state);
 }
 
@@ -4392,7 +4605,7 @@ static void sleep_timer_cb(lv_timer_t *timer) {
 	// the position, written through rather than left to the ten second throttle.
 	if (audiobook_is_playing()) {
 		device_state_t state;
-		device_state_get(&state);
+		now_state_get(&state);
 		audiobook_suppress_rewind_once();
 		audio_pause();
 		apply_playback_status(AUDIO_STATUS_PAUSED);
@@ -4412,7 +4625,7 @@ void player_refresh_artist(void) {
 		return;
 	}
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	if (state.live || !state.current_file[0]) {
 		return;
 	}
@@ -4431,7 +4644,7 @@ void player_refresh_now_playing(void) {
 	update_repeat_button();
 
 	device_state_t state;
-	device_state_get(&state);
+	now_state_get(&state);
 	apply_playback_status(state.status);
 }
 
@@ -4597,15 +4810,6 @@ void player_set_statusbar_always(bool on) {
 }
 
 void player_sheet_open(bool animate) {
-	// Nothing to show while another mode owns the sound: the sheet is about a
-	// track this player is playing, and in Bluetooth receiver mode the track is
-	// on somebody else's machine. Refusing to open is the honest answer -- an
-	// opened sheet would show the last thing played here, paused, over music
-	// that is coming out of the jack right now.
-	if (btreceiver_is_active()) {
-		return;
-	}
-
 	if (!sheet_open) {
 		// Remember the opener: leaving the player must always land back here,
 		// whatever the pages under the sheet did in the meantime.
@@ -4705,9 +4909,7 @@ static void sheet_drag_finish(bool opening, int dx) {
 	bool commit = travelled > (sheet_width / SHEET_COMMIT_FRACTION);
 
 	if (opening) {
-		// player_sheet_open() refuses in Bluetooth receiver mode, which would
-		// leave the sheet where the finger dropped it.
-		(commit && !btreceiver_is_active()) ? player_sheet_open(true) : player_sheet_close(true);
+		commit ? player_sheet_open(true) : player_sheet_close(true);
 	} else {
 		commit ? player_sheet_close(true) : player_sheet_open(true);
 	}
@@ -4753,9 +4955,6 @@ static void sheet_drag_cb(lv_event_t *e) {
 	if (code == LV_EVENT_PRESSED) {
 		if (opening == sheet_open) {
 			return; // dragging the wrong way for the current state
-		}
-		if (opening && btreceiver_is_active()) {
-			return; // nothing to pull in: see player_sheet_open()
 		}
 
 		lv_indev_get_point(indev, &drag_start_point);
@@ -5036,6 +5235,14 @@ void player_init(gui_config_t *cfg) {
 	lv_label_set_text(format_label, "");
 	lv_obj_add_style(format_label, &theme_style_text_dim, 0);
 	lv_obj_set_style_text_font(format_label, &font_ui_18, 0);
+
+	// R1 fork 1.5.8: the pull up for Cover Flow starts on the names as well as
+	// on the sleeve, the gap between the two included. The star and the bar
+	// under the names keep their own presses.
+	lv_obj_set_event_bubble(song_text, true);
+	lv_obj_set_event_bubble(song_side, true);
+	lv_obj_set_ext_click_area(song_info, menu_pad_ver);
+	coverflow_attach_pull(song_info, coverflow_may_open);
 
 	// Playback progress, drawn as described at PROGRESS_TRACK_HEIGHT.
 	progress_slider = lv_slider_create(player_menu);

@@ -75,6 +75,31 @@ static unsigned transport_serial;
 // the worker's own reading of the property.
 static char media_status[32];
 static btstack_track_t media_track;
+// R1 fork 1.5.8: where the sender is in its track: the last position known,
+// when it was true, and counted on from there while it plays.
+static uint32_t media_pos_ms;
+static uint32_t media_pos_at;
+
+static uint32_t mono_ms(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint32_t)((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);
+}
+
+// All three with the lock held.
+static uint32_t media_pos_now(void) {
+	return strcasecmp(media_status, "playing") == 0 ? media_pos_ms + (mono_ms() - media_pos_at) : media_pos_ms;
+}
+
+static void media_pos_set(uint32_t ms) {
+	media_pos_ms = ms;
+	media_pos_at = mono_ms();
+}
+
+static void media_status_set(const char *status) {
+	media_pos_set(media_pos_now()); // what was played so far, before the state moves
+	snprintf(media_status, sizeof(media_status), "%s", status);
+}
 static unsigned media_track_serial;
 
 // One a{sv} of AVRCP track metadata into `out`. Every key the player does not
@@ -112,6 +137,9 @@ static void read_track_props(dbus_reader_t *r, btstack_track_t *out) {
 static void store_track(const btstack_track_t *fresh) {
 	pthread_mutex_lock(&lock);
 	if (memcmp(&media_track, fresh, sizeof(media_track)) != 0) {
+		if (strcmp(media_track.title, fresh->title) != 0 || strcmp(media_track.artist, fresh->artist) != 0) {
+			media_pos_set(0); // another track, from its start until the sender says otherwise
+		}
 		media_track = *fresh;
 		media_track_serial++;
 	}
@@ -567,6 +595,7 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 		// over there, or the track ending -- so it is never stale by more than
 		// the signal's own flight time.
 		if (strcmp(iface, BLUEZ_MEDIA_PLAYER_IFACE) == 0) {
+			uint32_t position = UINT32_MAX;
 			dbus_array_iter_t props;
 			if (dbus_r_array_begin(&r, "{sv}", &props)) {
 				while (dbus_r_array_more(&r, &props)) {
@@ -574,11 +603,13 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 					if (!dbus_r_string(&r, key, sizeof(key)) || !dbus_r_signature(&r, sig, sizeof(sig))) {
 						break;
 					}
-					if (strcmp(key, "Status") == 0 && strcmp(sig, "s") == 0) {
+					if (strcmp(key, "Position") == 0 && strcmp(sig, "u") == 0) {
+						dbus_r_u32(&r, &position);
+					} else if (strcmp(key, "Status") == 0 && strcmp(sig, "s") == 0) {
 						char status[32];
 						if (dbus_r_string(&r, status, sizeof(status))) {
 							pthread_mutex_lock(&lock);
-							snprintf(media_status, sizeof(media_status), "%s", status);
+							media_status_set(status);
 							pthread_mutex_unlock(&lock);
 							fprintf(stderr, "btstack: the remote player is %s\n", status);
 						}
@@ -594,6 +625,12 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 						break;
 					}
 				}
+			}
+			// After the loop: a new track in the same message starts at 0 first.
+			if (position != UINT32_MAX) {
+				pthread_mutex_lock(&lock);
+				media_pos_set(position);
+				pthread_mutex_unlock(&lock);
 			}
 		}
 	}
@@ -1580,9 +1617,40 @@ void btstack_refresh_media_status(const char *address) {
 
 	if (answered_status) {
 		pthread_mutex_lock(&lock);
-		snprintf(media_status, sizeof(media_status), "%s", status);
+		media_status_set(status);
 		pthread_mutex_unlock(&lock);
 	}
+
+	uint32_t position = UINT32_MAX;
+	if (player_property(c, path, "Position", "u", &r) && dbus_r_u32(&r, &position) && position != UINT32_MAX) {
+		pthread_mutex_lock(&lock);
+		media_pos_set(position);
+		pthread_mutex_unlock(&lock);
+	}
+}
+
+void btstack_refresh_media_position(const char *address) {
+	pthread_mutex_lock(&lock);
+	dbus_conn_t *c = conn;
+	pthread_mutex_unlock(&lock);
+	if (!c || !address || !media_player_path[0] || strcmp(media_player_address, address) != 0) {
+		return;
+	}
+	dbus_reader_t r;
+	uint32_t position = UINT32_MAX;
+	if (player_property(c, media_player_path, "Position", "u", &r) && dbus_r_u32(&r, &position) &&
+		position != UINT32_MAX) {
+		pthread_mutex_lock(&lock);
+		media_pos_set(position);
+		pthread_mutex_unlock(&lock);
+	}
+}
+
+uint32_t btstack_media_position(void) {
+	pthread_mutex_lock(&lock);
+	uint32_t ms = media_pos_now();
+	pthread_mutex_unlock(&lock);
+	return ms;
 }
 
 void btstack_forget_media(void) {
@@ -1595,12 +1663,13 @@ void btstack_forget_media(void) {
 
 	pthread_mutex_lock(&lock);
 	media_status[0] = '\0';
+	media_pos_set(0);
 	pthread_mutex_unlock(&lock);
 }
 
 void btstack_note_media_status(const char *status) {
 	pthread_mutex_lock(&lock);
-	snprintf(media_status, sizeof(media_status), "%s", status ? status : "");
+	media_status_set(status ? status : "");
 	pthread_mutex_unlock(&lock);
 }
 

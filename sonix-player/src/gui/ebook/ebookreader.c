@@ -3,13 +3,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
+#include "src/system/ebook/booklib.h"
 #include "src/system/ebook/bookmarks.h"
 #include "src/system/ebook/ebook.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/ebook/ebookbar.h"
 #include "src/gui/ebook/ebookfonts.h"
 #include "src/gui/fonts/fonts.h"
+#include "src/gui/shell/confirm.h"
 #include "src/gui/shell/icons.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/shell/switcher.h"
@@ -43,17 +46,13 @@ lv_obj_t *ebookreader_screen;
 // was left.
 // ---------------------------------------------------------------------------
 
-#define READER_MARGIN_MIN 8
-#define READER_MARGIN_MAX 40
 #define READER_SIZE_MIN 14
 #define READER_SIZE_MAX 50
-#define READER_LINE_MIN 0	// extra pixels between lines
-#define READER_LINE_MAX 16
+#define READER_SIZE_USUAL 20
+#define READER_SIZE_STEP 2
 // Word spacing, in thin spaces added after every space. LVGL styles a line's
 // letters and its lines but not its words, so this is done in the text itself:
-// see widen_spaces().
-#define READER_WORD_MIN 0
-#define READER_WORD_MAX 6
+// see ebookfonts_set_word_space().
 
 // How many page starts are remembered so that going back a page does not mean
 // laying the chapter out again from its beginning. Five hundred pages is more
@@ -132,6 +131,12 @@ static int opt_size = 20;
 static int opt_line = 4;
 static int opt_margin = 20;
 static int opt_word = 0;
+static int opt_para = 1; // how many times the usual gap between paragraphs, 0 to 2
+static ebookfont_t opt_family = EBOOKFONT_BOOKERLY;
+
+// The reading log, further down: called before the page changes.
+static int32_t log_scrolled; // pixels read down one long chapter
+static void log_page(bool forward);
 static reader_theme_t opt_theme = THEME_LIGHT;
 static turn_mode_t opt_turn = TURN_INSTANT;
 
@@ -213,6 +218,18 @@ static void position_save(void) {
 	config_store_save(config_ebook_store());
 }
 
+bool ebookreader_saved_place(const char *path, uint32_t *spine) {
+	char key[32];
+	position_key(path, key, sizeof(key));
+	const char *value = config_store_get(config_ebook_store(), "ebook", key, "");
+	unsigned a = 0;
+	if (!value || sscanf(value, "%u:", &a) != 1) {
+		return false;
+	}
+	*spine = a;
+	return true;
+}
+
 static void position_load(const char *path, uint32_t *spine, uint32_t *block, uint32_t *offset) {
 	*spine = *block = *offset = 0;
 	char key[32];
@@ -258,7 +275,9 @@ static int32_t block_margin_bottom(const ebook_block_t *b) {
 	// A whole line under a heading, two thirds of one between paragraphs: with
 	// only a third they read as one wall of text, with a whole one a page holds
 	// noticeably less.
-	return b->type == EBOOK_BLOCK_HEADING ? opt_size : opt_size * 2 / 3;
+	// The gap between paragraphs is the reader's to change (R1 fork 1.5.8): none
+	// of it, this, or twice this.
+	return b->type == EBOOK_BLOCK_HEADING ? opt_size : opt_size * 2 / 3 * opt_para;
 }
 
 // ---------------------------------------------------------------------------
@@ -335,67 +354,14 @@ static lv_obj_t *build_image(lv_obj_t *parent, const ebook_block_t *b, int width
 	return obj;
 }
 
-// Wider gaps between words.
-//
-// LVGL styles the space between a line's letters and between its lines, but not
-// between its words, so this is done in the text handed to the span rather than
-// in a style: every space is followed by `opt_word` copies of a space that is
-// narrower than a real one.
-//
-// Which narrow space depends on the font, asked rather than assumed. U+2009 THIN
-// SPACE is a fifth of an em, which makes a sensible step; a face without it
-// would draw LVGL's missing-glyph box after every word, so a face that does not
-// have it gets U+00A0 instead -- a full-width space every font has, coarse but
-// never wrong. The answer is worked out once per book, when the faces change.
-#define THIN_SPACE "\xE2\x80\x89"	  // U+2009
-#define NBSP_SPACE "\xC2\xA0"		  // U+00A0
-
-static const char *gap_text = THIN_SPACE;
-static size_t gap_len = 3;
-
-static void choose_word_gap(void) {
-	const lv_font_t *face = ebookfonts_face(false, false);
-	lv_font_glyph_dsc_t dsc;
-	bool thin = face && lv_font_get_glyph_dsc(face, &dsc, 0x2009, 0);
-	gap_text = thin ? THIN_SPACE : NBSP_SPACE;
-	gap_len = thin ? 3u : 2u;
-}
-
-// Copies `len` bytes of `src` into a new string, putting `opt_word` gaps after
-// every space. The caller frees it. Returns NULL only if there is no memory.
-static char *widen_spaces(const char *src, size_t len) {
-	if (opt_word <= 0) {
-		char *plain = malloc(len + 1u);
-		if (plain) {
-			memcpy(plain, src, len);
-			plain[len] = '\0';
-		}
-		return plain;
+// A copy of `len` bytes with an end to it. The caller frees it.
+static char *text_copy(const char *src, size_t len) {
+	char *copy = malloc(len + 1u);
+	if (copy) {
+		memcpy(copy, src, len);
+		copy[len] = '\0';
 	}
-
-	size_t spaces = 0;
-	for (size_t i = 0; i < len; i++) {
-		if (src[i] == ' ') {
-			spaces++;
-		}
-	}
-	char *out = malloc(len + spaces * gap_len * (size_t)opt_word + 1u);
-	if (!out) {
-		return NULL;
-	}
-	size_t w = 0;
-	for (size_t i = 0; i < len; i++) {
-		out[w++] = src[i];
-		if (src[i] != ' ') {
-			continue;
-		}
-		for (int k = 0; k < opt_word; k++) {
-			memcpy(out + w, gap_text, gap_len);
-			w += gap_len;
-		}
-	}
-	out[w] = '\0';
-	return out;
+	return copy;
 }
 
 // Builds one block as a spangroup inside `parent`, with `chars` characters of
@@ -473,7 +439,7 @@ static lv_obj_t *build_block(lv_obj_t *parent, const ebook_block_t *b, uint32_t 
 		// A copy, because lv_span_set_text_static would point into the chapter
 		// arena -- which is unmapped at the next chapter, while this object may
 		// still be on screen for a frame.
-		char *piece = widen_spaces(pool + sp->offset + start, len);
+		char *piece = text_copy(pool + sp->offset + start, len);
 		if (!piece) {
 			break;
 		}
@@ -1482,6 +1448,14 @@ static void vertical_scrolled_cb(lv_event_t *e) {
 		return;
 	}
 	int32_t top = lv_obj_get_scroll_y(page_box);
+	// A screenful scrolled down is a page.
+	static int32_t last_top;
+	log_scrolled += top > last_top ? top - last_top : 0;
+	last_top = top;
+	log_page(log_scrolled >= lv_obj_get_height(page_box));
+	if (log_scrolled >= lv_obj_get_height(page_box)) {
+		log_scrolled = 0;
+	}
 	uint32_t count = lv_obj_get_child_count(page_box);
 	for (uint32_t i = 0; i < count; i++) {
 		lv_obj_t *child = lv_obj_get_child(page_box, i);
@@ -1503,6 +1477,66 @@ static void vertical_scrolled_cb(lv_event_t *e) {
 // turning the pages
 // ---------------------------------------------------------------------------
 
+// The reading log (R1 fork 1.5.8, see booklib.h).
+//
+// No clock of its own: each time the page changes, the time since the last
+// change is added, up to PAGE_TIME_MAX, so a book left open on a table stops
+// counting after three minutes. It is written down when a chapter ends, when
+// the book is closed, and otherwise every few minutes at a page turn.
+#define PAGE_TIME_MAX_MS (3 * 60 * 1000)
+#define LOG_EVERY_MS (5 * 60 * 1000)
+static uint32_t log_since;	  // when the page on screen came up
+static uint32_t log_ms;		  // read and not written down yet
+static uint32_t log_pages;
+static bool log_running;
+
+static const char *book_file(void) {
+	const char *path = ebook_path(book);
+	const char *slash = strrchr(path, '/');
+	return slash ? slash + 1 : path;
+}
+
+// Only the shelf's own books: one opened from elsewhere has no place there.
+static bool book_on_shelf(void) {
+	const char *path = ebook_path(book);
+	const char *slash = strrchr(path, '/');
+	static const char FOLDER[] = "/Ebook";
+	size_t len = sizeof(FOLDER) - 1;
+	return slash && (size_t)(slash - path) >= len && strncasecmp(slash - len, FOLDER, len) == 0;
+}
+
+static void log_write(void) {
+	if (!book || !book_on_shelf()) {
+		return;
+	}
+	booklib_log(book_file(), (long)((log_ms + 500) / 1000), (long)log_pages);
+	log_ms = 0;
+	log_pages = 0;
+
+	uint32_t chapter = ebook_chapter_index(book);
+	uint32_t chapters = ebook_spine_count(book);
+	uint32_t blocks = ebook_block_count(book);
+	bool list = turn_mode() == TURN_VERTICAL;
+	bool chapter_done = list ? lv_obj_get_scroll_bottom(page_box) <= 0 : at_chapter_end;
+	int percent = chapter_done ? 100 : blocks ? (int)((uint64_t)page_block * 100u / blocks) : 0;
+	booklib_progress(book_file(), ebook_title(book), book_percent_now(chapter, percent), (int)chapter + 1,
+					 (int)chapters);
+	if (chapter_done && chapter + 1u >= chapters) {
+		booklib_set_finished(book_file(), true);
+	}
+}
+
+// Called before the page changes.
+static void log_page(bool forward) {
+	if (!log_running) {
+		return;
+	}
+	uint32_t spent = lv_tick_elaps(log_since);
+	log_ms += spent > PAGE_TIME_MAX_MS ? PAGE_TIME_MAX_MS : spent;
+	log_since = lv_tick_get();
+	log_pages += forward ? 1 : 0;
+}
+
 static void show_page(void) {
 	if (turn_mode() == TURN_VERTICAL) {
 		render_vertical();
@@ -1522,6 +1556,9 @@ static bool load_chapter_dir(uint32_t spine, uint32_t block, uint32_t offset, in
 	int carried = pages_before + page_number;
 
 	walk_reset(); // it was counting the chapter being left
+	if (log_running) {
+		log_write();
+	}
 	if (!ebook_open_chapter(book, spine)) {
 		return false;
 	}
@@ -1557,6 +1594,9 @@ static bool load_chapter(uint32_t spine, uint32_t block, uint32_t offset) {
 // a chapter boundary backwards.
 static bool load_chapter_at_end(uint32_t spine) {
 	walk_reset();
+	if (log_running) {
+		log_write();
+	}
 	if (!ebook_open_chapter(book, spine)) {
 		return false;
 	}
@@ -1676,6 +1716,11 @@ static void turn_to(uint32_t block, uint32_t offset, int direction) {
 	page_offset = offset;
 	present(direction);
 	position_save();
+	// And at once on the last page, where a book may simply be left.
+	if (log_running && (log_ms > LOG_EVERY_MS ||
+						(at_chapter_end && ebook_chapter_index(book) + 1u >= ebook_spine_count(book)))) {
+		log_write();
+	}
 }
 
 static void page_next(void) {
@@ -1685,10 +1730,12 @@ static void page_next(void) {
 	if (at_chapter_end) {
 		uint32_t next = ebook_chapter_index(book) + 1u;
 		if (next < ebook_spine_count(book)) {
+			log_page(true);
 			load_chapter_dir(next, 0, 0, +1);
 		}
 		return;
 	}
+	log_page(true);
 	if (page_stack_depth < PAGE_STACK_MAX) {
 		page_stack[page_stack_depth].block = page_block;
 		page_stack[page_stack_depth].offset = page_offset;
@@ -1704,6 +1751,7 @@ static void page_prev(void) {
 	if (!book || turning) {
 		return;
 	}
+	log_page(false);
 	if (page_stack_depth == 0 && (page_block > 0 || page_offset > 0)) {
 		walk_to_page_on_screen();
 	}
@@ -1944,6 +1992,7 @@ static lv_obj_t *menu_veil;
 static lv_obj_t *menu_bar;	 // the three icons and the way out of the book
 static lv_obj_t *menu_card;	 // one section at a time, over the bar
 static lv_obj_t *menu_heading;
+static lv_obj_t *menu_reset; // beside it, on the text panel only
 static lv_obj_t *menu_body;
 // Which section the card is showing. The panel is shared, so the chapter list's
 // scroll handler has to know when the thing being scrolled is not its list.
@@ -1976,10 +2025,22 @@ static void menu_theme_refresh(void) {
 			lv_obj_set_style_image_recolor(menu_glyphs[i], theme()->text_primary, 0);
 		}
 	}
+	if (menu_reset) {
+		lv_obj_set_style_text_color(menu_reset, theme()->accent_text, 0);
+	}
+}
+
+// Empties both pages before their fonts are closed: a label must never outlive
+// the face it is drawn in.
+static void pages_clear(void) {
+	lv_obj_clean(page_box);
+	lv_obj_clean(page_spare);
+	walk_reset();
 }
 
 static void build_chapters(void);
 static void build_font(void);
+static void text_panel_forget(void);
 static void build_theme(void);
 
 static void menu_close(void) {
@@ -1990,7 +2051,32 @@ static void menu_close(void) {
 		// The rows of a long chapter list are the one thing in here worth not
 		// keeping around while a book is being read.
 		lv_obj_clean(menu_body);
+		text_panel_forget();
 		chapters_built = 0;
+	}
+}
+
+// The text panel sits at the bottom and leaves the page above it clear, which
+// is what shows what each choice does; the other two are a card in the middle of
+// a dimmed page.
+static void card_shape(bool panel) {
+	int32_t w = (int32_t)g_cfg->screen_width, h = (int32_t)g_cfg->screen_height;
+	lv_obj_set_style_bg_opa(menu_veil, panel ? LV_OPA_TRANSP : LV_OPA_60, 0);
+	lv_obj_set_style_pad_row(menu_card, panel ? 6 : 10, 0);
+	lv_obj_set_flex_grow(menu_body, panel ? 0 : 1);
+	lv_obj_set_hidden(menu_reset, !panel);
+	if (panel) {
+		lv_obj_set_height(menu_body, LV_SIZE_CONTENT);
+		lv_obj_set_size(menu_card, w, LV_SIZE_CONTENT);
+		lv_obj_align(menu_card, LV_ALIGN_BOTTOM_MID, 0, 18); // the lower corners off the screen
+		lv_obj_set_style_pad_bottom(menu_card, 28, 0);
+		lv_obj_set_style_pad_top(menu_card, 6, 0);
+		lv_obj_set_style_pad_right(menu_body, 0, 0);
+	} else {
+		lv_obj_set_size(menu_card, w - 2 * MENU_INSET, h * 3 / 4);
+		lv_obj_center(menu_card);
+		lv_obj_set_style_pad_all(menu_card, 12, 0);
+		lv_obj_set_style_pad_right(menu_body, 6, 0);
 	}
 }
 
@@ -1998,6 +2084,7 @@ static void menu_open(void) {
 	if (!menu_veil || !book) {
 		return;
 	}
+	lv_obj_set_style_bg_opa(menu_veil, LV_OPA_60, 0);
 	lv_obj_set_hidden(menu_card, true);
 	lv_obj_set_hidden(menu_bar, false);
 	lv_obj_set_hidden(menu_veil, false);
@@ -2014,8 +2101,10 @@ static void section_open(lv_event_t *e) {
 	static const char *const SECTION_TITLES[] = {"chapters", "ebookreader_font_settings", "ebookreader_book_theme"};
 
 	lv_obj_clean(menu_body);
+	text_panel_forget();
 	chapters_built = 0;
 	menu_section = which;
+	card_shape(which == SECTION_FONT);
 	lv_label_set_text(menu_heading, tr(SECTION_TITLES[which]));
 	switch (which) {
 	case SECTION_CHAPTERS:
@@ -2036,7 +2125,9 @@ static void section_open(lv_event_t *e) {
 static void section_back_cb(lv_event_t *e) {
 	(void)e;
 	lv_obj_clean(menu_body);
+	text_panel_forget();
 	chapters_built = 0;
+	lv_obj_set_style_bg_opa(menu_veil, LV_OPA_60, 0);
 	lv_obj_set_hidden(menu_card, true);
 	lv_obj_set_hidden(menu_bar, false);
 }
@@ -2173,101 +2264,221 @@ static void build_chapters(void) {
 }
 
 // ---------------------------------------------------------------------------
-// how the text is set
+// how the text is set (R1 fork 1.5.8: a panel at the bottom with a few plain
+// choices, the page itself above it as the preview)
 // ---------------------------------------------------------------------------
 
-// The four things about how the text is set. One table rather than four copies
-// of the same function: they differ only in their limits and in what has to be
-// redone when they change.
 typedef enum {
-	OPT_SIZE = 0,
-	OPT_LINE,
-	OPT_MARGIN,
+	OPT_LINE = 0,
 	OPT_WORD,
+	OPT_MARGIN,
+	OPT_PARA,
 	OPT_COUNT,
 } text_option_t;
+
+#define CHOICES 3
 
 typedef struct {
 	const char *key; // in the reader's config file
 	int *value;
-	int min, max;
+	int choices[CHOICES];
+	int usual; // which of them is the default
 } text_option_def_t;
 
-// The names, in their own plain array rather than as a field of the struct
-// below. tools/extract_strings.py finds a tag that reaches tr() through an index
-// only by being told the array's name (its TABLES list), and it can read an
-// array of strings but not a field of an array of structs, so these cannot be
-// folded in there.
-static const char *const stepper_tags[OPT_COUNT] = {"ebookreader_text_size", "ebookreader_line_spacing", "ebookreader_page_margins", "ebookreader_word_spacing"};
-
 static const text_option_def_t TEXT_OPTIONS[OPT_COUNT] = {
-	{"font_size", &opt_size, READER_SIZE_MIN, READER_SIZE_MAX},
-	{"line_space", &opt_line, READER_LINE_MIN, READER_LINE_MAX},
-	{"margin", &opt_margin, READER_MARGIN_MIN, READER_MARGIN_MAX},
-	{"word_space", &opt_word, READER_WORD_MIN, READER_WORD_MAX},
+	{"line_space", &opt_line, {0, 4, 10}, 1},
+	{"word_space", &opt_word, {0, 1, 2}, 0},
+	{"margin", &opt_margin, {10, 20, 36}, 1},
+	{"para_space", &opt_para, {0, 1, 2}, 1},
+};
+static const char *const OPTION_TAGS[OPT_COUNT] = {
+	"ebookreader_line_spacing", "ebookreader_word_spacing", "ebookreader_page_margins", "ebookreader_paragraph_gap",
+};
+static const char *const CHOICE_TAGS[OPT_COUNT][CHOICES] = {
+	{"ebookreader_tight", "ebookreader_normal", "ebookreader_wide"},
+	{"ebookreader_normal", "ebookreader_wide", "ebookreader_wider"},
+	{"ebookreader_small", "ebookreader_medium", "ebookreader_large"},
+	{"ebookreader_none", "ebookreader_small", "ebookreader_large"},
+};
+static const char *const FAMILY_TAGS[EBOOKFONT_COUNT] = {
+	"ebookreader_font_bookerly", "ebookreader_font_literata", "ebookreader_font_sans", "ebookreader_font_custom",
 };
 
-// The label between the two buttons: a value at the end of the row's name reads
-// as part of the name, and the thing the buttons change should be the thing
-// between them.
-static lv_obj_t *stepper_values[OPT_COUNT];
+static lv_obj_t *choice_pills[OPT_COUNT][CHOICES];
+static lv_obj_t *family_cards[EBOOKFONT_COUNT];
+static lv_obj_t *size_value;
 
-static void steppers_refresh(void) {
-	for (int i = 0; i < OPT_COUNT; i++) {
-		if (stepper_values[i]) {
-			lv_label_set_text_fmt(stepper_values[i], "%d", *TEXT_OPTIONS[i].value);
+// The choice nearest to a number: what an older version saved was any number
+// in a range.
+static int nearest_choice(const text_option_def_t *def, int value) {
+	int best = 0;
+	for (int i = 1; i < CHOICES; i++) {
+		if (LV_ABS(def->choices[i] - value) < LV_ABS(def->choices[best] - value)) {
+			best = i;
 		}
+	}
+	return best;
+}
+
+static void text_options_load(void) {
+	for (int i = 0; i < OPT_COUNT; i++) {
+		const text_option_def_t *def = &TEXT_OPTIONS[i];
+		int saved = (int)config_store_get_int(config_ebook_store(), "ebook", def->key, def->choices[def->usual]);
+		*def->value = def->choices[nearest_choice(def, saved)];
+	}
+	opt_size = (int)config_store_get_int(config_ebook_store(), "ebook", "font_size", READER_SIZE_USUAL);
+	if (opt_size < READER_SIZE_MIN || opt_size > READER_SIZE_MAX) {
+		opt_size = READER_SIZE_USUAL;
+	}
+	long family = config_store_get_int(config_ebook_store(), "ebook", "font", EBOOKFONT_BOOKERLY);
+	opt_family = family >= 0 && family < EBOOKFONT_COUNT ? (ebookfont_t)family : EBOOKFONT_BOOKERLY;
+}
+
+static void text_panel_refresh(void) {
+	for (int i = 0; i < OPT_COUNT; i++) {
+		int chosen = nearest_choice(&TEXT_OPTIONS[i], *TEXT_OPTIONS[i].value);
+		for (int k = 0; k < CHOICES; k++) {
+			lv_obj_t *pill = choice_pills[i][k];
+			if (pill) {
+				bool on = k == chosen;
+				lv_obj_set_style_bg_color(pill, theme()->accent, 0);
+				lv_obj_set_style_bg_opa(pill, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+				lv_obj_set_style_text_color(lv_obj_get_child(pill, 0), on ? lv_color_white() : theme()->text_primary, 0);
+			}
+		}
+	}
+	for (int i = 0; i < EBOOKFONT_COUNT; i++) {
+		if (family_cards[i]) {
+			lv_obj_set_style_border_opa(family_cards[i], i == (int)opt_family ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+		}
+	}
+	if (size_value) {
+		lv_label_set_text_fmt(size_value, "%d", opt_size);
 	}
 }
 
-static void option_cb(lv_event_t *e) {
-	// The option and the direction packed into one pointer: the row builds two
-	// buttons and they differ only in the sign.
-	int packed = (int)(intptr_t)lv_event_get_user_data(e);
-	int which = packed >> 1;
-	int step = (packed & 1) ? 1 : -1;
-	if (which < 0 || which >= OPT_COUNT) {
-		return;
-	}
+// The page again after any of these. The reading position survives them all
+// because it is a character offset and not a pixel one: the same word stays at
+// the top of the page. The trail of page starts behind it does not, because
+// every one of these changes where a page ends -- and neither does the page
+// number, for the same reason.
+static void text_changed(void) {
+	config_store_save(config_ebook_store());
+	ebookfonts_set_word_space(opt_word);
+	lv_obj_set_style_pad_all(page_box, opt_margin, 0);
+	lv_obj_set_style_pad_all(page_spare, opt_margin, 0);
+	page_stack_depth = 0;
+	page_number_recount();
+	show_page();
+	text_panel_refresh();
+}
 
-	const text_option_def_t *def = &TEXT_OPTIONS[which];
-	int want = *def->value + step;
-	if (want < def->min || want > def->max) {
+static void choice_cb(lv_event_t *e) {
+	int packed = (int)(intptr_t)lv_event_get_user_data(e);
+	const text_option_def_t *def = &TEXT_OPTIONS[packed / CHOICES];
+	int want = def->choices[packed % CHOICES];
+	if (turning || want == *def->value) {
 		return;
 	}
 	*def->value = want;
 	config_store_set_int(config_ebook_store(), "ebook", def->key, want);
-	config_store_save(config_ebook_store());
-
-	if (which == OPT_SIZE) {
-		ebookfonts_set_size(opt_size);
-	} else if (which == OPT_MARGIN) {
-		lv_obj_set_style_pad_all(page_box, opt_margin, 0);
-		lv_obj_set_style_pad_all(page_spare, opt_margin, 0);
-	}
-
-	// The reading position survives all four because it is a character offset
-	// and not a pixel one: the same word stays at the top of the page. The trail
-	// of page starts behind it does not, because every one of these changes
-	// where a page ends -- and neither does the page number, for the same reason.
-	page_stack_depth = 0;
-	page_number_recount();
-	show_page();
-	steppers_refresh();
+	text_changed();
 }
 
-// A round button in the user's accent colour with a glyph in it. The plus and
-// the minus of every stepper.
-static void stepper_button(lv_obj_t *parent, const char *glyph, int which, bool up) {
+static void size_cb(lv_event_t *e) {
+	int want = opt_size + (int)(intptr_t)lv_event_get_user_data(e);
+	if (turning || want < READER_SIZE_MIN || want > READER_SIZE_MAX) {
+		return;
+	}
+	opt_size = want;
+	config_store_set_int(config_ebook_store(), "ebook", "font_size", want);
+	pages_clear();
+	ebookfonts_set_size(opt_size);
+	text_changed();
+}
+
+static void family_open(ebookfont_t family) {
+	opt_family = family;
+	config_store_set_int(config_ebook_store(), "ebook", "font", (long)family);
+	pages_clear();
+	ebookfonts_open(g_cfg->sd_root_path, opt_size, ebook_is_japanese(book), family);
+}
+
+static void family_cb(lv_event_t *e) {
+	ebookfont_t want = (ebookfont_t)(intptr_t)lv_event_get_user_data(e);
+	if (turning) {
+		return;
+	}
+	if (want == EBOOKFONT_CUSTOM && !ebookfonts_custom_present(g_cfg->sd_root_path)) {
+		confirm_notice("ebookreader_font_custom", "ebookreader_font_custom_note");
+		return;
+	}
+	if (want != opt_family) {
+		family_open(want);
+		text_changed();
+	}
+}
+
+static void text_reset_cb(lv_event_t *e) {
+	(void)e;
+	if (turning) {
+		return;
+	}
+	for (int i = 0; i < OPT_COUNT; i++) {
+		const text_option_def_t *def = &TEXT_OPTIONS[i];
+		*def->value = def->choices[def->usual];
+		config_store_set_int(config_ebook_store(), "ebook", def->key, *def->value);
+	}
+	opt_size = READER_SIZE_USUAL;
+	config_store_set_int(config_ebook_store(), "ebook", "font_size", opt_size);
+	family_open(EBOOKFONT_BOOKERLY);
+	text_changed();
+}
+
+// Its rows are gone; the faces of the "Aa" go after them.
+static void text_panel_forget(void) {
+	memset(choice_pills, 0, sizeof(choice_pills));
+	memset(family_cards, 0, sizeof(family_cards));
+	size_value = NULL;
+	ebookfonts_samples_close();
+}
+
+static lv_obj_t *plain_box(lv_obj_t *parent) {
+	lv_obj_t *b = lv_obj_create(parent);
+	lv_obj_remove_style_all(b);
+	lv_obj_set_scrollable(b, false);
+	return b;
+}
+
+// A row of the panel: the name on the left, whatever sets it on the right.
+static lv_obj_t *text_row(const char *tag) {
+	lv_obj_t *row = plain_box(menu_body);
+	lv_obj_set_size(row, lv_pct(100), 62);
+	lv_obj_add_style(row, &theme_style_card, 0);
+	lv_obj_set_style_border_width(row, 0, 0);
+	lv_obj_set_style_radius(row, 12, 0);
+	lv_obj_set_style_pad_all(row, 0, 0);
+	lv_obj_set_style_pad_left(row, 16, 0);
+	lv_obj_set_style_pad_right(row, 9, 0);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_t *name = lv_label_create(row);
+	lv_obj_add_style(name, &theme_style_text, 0);
+	lv_obj_set_style_text_font(name, &font_ui_20, 0);
+	lv_label_set_text(name, tr(tag));
+	lv_obj_set_flex_grow(name, 1);
+	return row;
+}
+
+static void size_button(lv_obj_t *parent, const char *glyph, int step) {
 	lv_obj_t *btn = lv_btn_create(parent);
-	lv_obj_set_size(btn, 56, 56);
+	lv_obj_set_size(btn, 48, 48);
 	lv_obj_add_style(btn, &theme_style_accent_bg, 0);
 	lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_border_width(btn, 0, 0);
 	lv_obj_set_style_shadow_width(btn, 0, 0);
 	lv_obj_set_style_pad_all(btn, 0, 0);
-	lv_obj_add_event_cb(btn, option_cb, LV_EVENT_CLICKED, (void *)(intptr_t)((which << 1) | (up ? 1 : 0)));
-
+	lv_obj_add_event_cb(btn, size_cb, LV_EVENT_CLICKED, (void *)(intptr_t)step);
 	lv_obj_t *label = lv_label_create(btn);
 	lv_label_set_text(label, glyph);
 	lv_obj_set_style_text_color(label, lv_color_white(), 0);
@@ -2275,43 +2486,82 @@ static void stepper_button(lv_obj_t *parent, const char *glyph, int which, bool 
 	lv_obj_center(label);
 }
 
-// A row: the name, then minus, the value, plus.
-static void stepper_row(lv_obj_t *parent, int which) {
-	lv_obj_t *pills = NULL;
-	settingsrow_pills(parent, stepper_tags[which], &pills);
+static void family_card(lv_obj_t *parent, int which) {
+	bool there = which != EBOOKFONT_CUSTOM || ebookfonts_custom_present(g_cfg->sd_root_path);
+	lv_obj_t *card = lv_btn_create(parent);
+	lv_obj_remove_style_all(card);
+	lv_obj_set_size(card, 0, 84);
+	lv_obj_set_flex_grow(card, 1);
+	lv_obj_add_style(card, &theme_style_card, 0);
+	lv_obj_set_style_radius(card, 12, 0);
+	lv_obj_set_style_pad_all(card, 0, 0);
+	lv_obj_set_style_border_width(card, 3, 0);
+	lv_obj_set_style_border_color(card, theme()->accent, 0);
+	lv_obj_set_style_border_opa(card, LV_OPA_TRANSP, 0);
+	lv_obj_add_event_cb(card, family_cb, LV_EVENT_CLICKED, (void *)(intptr_t)which);
 
-	stepper_button(pills, "−", which, false);
+	const lv_font_t *face = there ? ebookfonts_sample(g_cfg->sd_root_path, (ebookfont_t)which, 32) : NULL;
+	lv_obj_t *aa = lv_label_create(card);
+	lv_label_set_text(aa, "Aa");
+	lv_obj_add_style(aa, &theme_style_text, 0);
+	lv_obj_set_style_text_font(aa, face ? face : &font_ui_32, 0);
+	lv_obj_set_style_text_opa(aa, there ? LV_OPA_COVER : LV_OPA_40, 0);
+	lv_obj_align(aa, LV_ALIGN_CENTER, 0, -12);
 
-	lv_obj_t *value = lv_label_create(pills);
-	lv_label_set_text(value, "0");
-	lv_obj_add_style(value, &theme_style_text, 0);
-	lv_obj_set_style_text_font(value, &font_ui_24, 0);
-	lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_CENTER, 0);
-	// Wide enough for two digits at any of the four, so the plus does not walk
-	// left and right as the number changes under it.
-	lv_obj_set_width(value, 56);
-
-	stepper_button(pills, "+", which, true);
-	stepper_values[which] = value;
+	lv_obj_t *name = lv_label_create(card);
+	lv_label_set_text(name, tr(FAMILY_TAGS[which]));
+	lv_obj_add_style(name, there ? &theme_style_text : &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(name, &font_ui_18, 0);
+	lv_obj_align(name, LV_ALIGN_BOTTOM_MID, 0, -6);
+	family_cards[which] = card;
 }
 
 static void build_font(void) {
-	for (int i = 0; i < OPT_COUNT; i++) {
-		stepper_values[i] = NULL;
-		stepper_row(menu_body, i);
+	// A Japanese book is set in the Japanese face whatever is chosen here.
+	if (!ebook_is_japanese(book)) {
+		lv_obj_t *cards = plain_box(menu_body);
+		lv_obj_set_size(cards, lv_pct(100), LV_SIZE_CONTENT);
+		lv_obj_set_flex_flow(cards, LV_FLEX_FLOW_ROW);
+		lv_obj_set_style_pad_column(cards, 9, 0);
+		for (int i = 0; i < EBOOKFONT_COUNT; i++) {
+			family_card(cards, i);
+		}
 	}
-	steppers_refresh();
 
-	if (!ebookfonts_present()) {
-		// Said plainly: a reader quietly using the interface font looks like a
-		// reader with a bug, and the fix is to put the files on the card.
-		lv_obj_t *note = lv_label_create(menu_body);
-		lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-		lv_obj_set_width(note, lv_pct(100));
-		lv_obj_add_style(note, &theme_style_text_dim, 0);
-		lv_obj_set_style_text_font(note, &font_ui_20, 0);
-		lv_label_set_text(note, tr("ebookreader_bookerly_missing"));
+	lv_obj_t *row = text_row("ebookreader_text_size");
+	size_button(row, "−", -READER_SIZE_STEP);
+	size_value = lv_label_create(row);
+	lv_obj_add_style(size_value, &theme_style_text, 0);
+	lv_obj_set_style_text_font(size_value, &font_ui_22_bold, 0);
+	lv_obj_set_style_text_align(size_value, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_width(size_value, 66);
+	size_button(row, "+", READER_SIZE_STEP);
+
+	for (int i = 0; i < OPT_COUNT; i++) {
+		row = text_row(OPTION_TAGS[i]);
+		lv_obj_t *bed = plain_box(row);
+		lv_obj_set_size(bed, LV_SIZE_CONTENT, 48);
+		lv_obj_set_style_radius(bed, 24, 0);
+		lv_obj_set_style_bg_color(bed, theme()->surface_pressed, 0);
+		lv_obj_set_style_bg_opa(bed, LV_OPA_COVER, 0);
+		lv_obj_set_flex_flow(bed, LV_FLEX_FLOW_ROW);
+		lv_obj_set_flex_align(bed, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+		lv_obj_set_style_pad_hor(bed, 3, 0);
+		for (int k = 0; k < CHOICES; k++) {
+			lv_obj_t *pill = lv_btn_create(bed);
+			lv_obj_remove_style_all(pill);
+			lv_obj_set_size(pill, LV_SIZE_CONTENT, 42);
+			lv_obj_set_style_radius(pill, 21, 0);
+			lv_obj_set_style_pad_hor(pill, 13, 0);
+			lv_obj_add_event_cb(pill, choice_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(i * CHOICES + k));
+			lv_obj_t *label = lv_label_create(pill);
+			lv_label_set_text(label, tr(CHOICE_TAGS[i][k]));
+			lv_obj_set_style_text_font(label, &font_ui_18, 0);
+			lv_obj_center(label);
+			choice_pills[i][k] = pill;
+		}
 	}
+	text_panel_refresh();
 }
 
 // ---------------------------------------------------------------------------
@@ -2588,6 +2838,18 @@ static void build_menu(gui_config_t *cfg) {
 	lv_label_set_text(menu_heading, "");
 	lv_obj_add_style(menu_heading, &theme_style_text, 0);
 	lv_obj_set_style_text_font(menu_heading, &font_ui_24, 0);
+	lv_obj_set_flex_grow(menu_heading, 1);
+
+	menu_reset = lv_btn_create(header);
+	lv_obj_remove_style_all(menu_reset);
+	lv_obj_set_size(menu_reset, LV_SIZE_CONTENT, 48);
+	lv_obj_set_style_pad_hor(menu_reset, 10, 0);
+	lv_obj_add_event_cb(menu_reset, text_reset_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *reset = lv_label_create(menu_reset);
+	lv_label_set_text(reset, tr("reset"));
+	lv_obj_set_style_text_font(reset, &font_ui_22, 0);
+	lv_obj_set_style_text_color(menu_reset, theme()->accent_text, 0);
+	lv_obj_center(reset);
 
 	menu_body = lv_obj_create(menu_card);
 	lv_obj_remove_style_all(menu_body);
@@ -2614,10 +2876,22 @@ static void reader_loaded_cb(lv_event_t *e) {
 	back_btn_force_hidden(true);
 }
 
+// Before the page that comes next is put up: the shelf reads the log as it
+// arrives, and it arrives before this one is told it has gone.
+static void reader_leaving_cb(lv_event_t *e) {
+	(void)e;
+	if (book && log_running) {
+		log_page(false);
+		log_write();
+	}
+	log_running = false;
+}
+
 static void reader_unloaded_cb(lv_event_t *e) {
 	(void)e;
 	back_btn_force_hidden(false);
 	topbar_set_hidden(false);
+
 
 	// Everything the book owns goes here, and in this order: the objects that
 	// point at the fonts first, then the fonts, then the book. The other way
@@ -2633,9 +2907,6 @@ static void reader_unloaded_cb(lv_event_t *e) {
 		lv_obj_clean(page_spare);
 	}
 	menu_close();
-	for (int i = 0; i < OPT_COUNT; i++) {
-		stepper_values[i] = NULL;
-	}
 	theme_pills[0] = theme_pills[1] = theme_pills[2] = NULL;
 	turn_rows[0] = turn_rows[1] = turn_rows[2] = NULL;
 	turn_ticks[0] = turn_ticks[1] = turn_ticks[2] = NULL;
@@ -2668,6 +2939,7 @@ void ebookreader_open(const char *path) {
 	if (!path || !path[0]) {
 		return;
 	}
+	log_running = false; // until the new book is on its page
 	if (book) {
 		ebook_close(book);
 		book = NULL;
@@ -2680,25 +2952,16 @@ void ebookreader_open(const char *path) {
 		return;
 	}
 
-	opt_size = (int)config_store_get_int(config_ebook_store(), "ebook", "font_size", 20);
-	opt_line = (int)config_store_get_int(config_ebook_store(), "ebook", "line_space", 4);
-	opt_margin = (int)config_store_get_int(config_ebook_store(), "ebook", "margin", 20);
-	opt_word = (int)config_store_get_int(config_ebook_store(), "ebook", "word_space", 0);
-	if (opt_word < READER_WORD_MIN || opt_word > READER_WORD_MAX) {
-		opt_word = 0;
-	}
+	text_options_load();
+	ebookfonts_set_word_space(opt_word);
 	opt_theme = (reader_theme_t)config_store_get_int(config_ebook_store(), "ebook", "theme", THEME_LIGHT);
 	opt_turn = (turn_mode_t)config_store_get_int(config_ebook_store(), "ebook", "turn", TURN_INSTANT);
-	if (opt_size < READER_SIZE_MIN || opt_size > READER_SIZE_MAX) {
-		opt_size = 20;
-	}
 	if (opt_turn > TURN_VERTICAL) {
 		opt_turn = TURN_INSTANT;
 	}
 
 	tategaki = ebook_is_vertical(book);
-	ebookfonts_open(g_cfg->sd_root_path, opt_size, ebook_is_japanese(book));
-	choose_word_gap();
+	ebookfonts_open(g_cfg->sd_root_path, opt_size, ebook_is_japanese(book), opt_family);
 
 	// The strip may have grown or shrunk since the last book: its options live
 	// on their own page, reached from the shelf, so they can change while no
@@ -2738,6 +3001,11 @@ void ebookreader_open(const char *path) {
 	// glass, which is exactly what the screen timeout is for -- so it is held
 	// off while the reader is up.
 	power_hold_screen_on(true);
+	log_since = lv_tick_get();
+	log_ms = log_pages = 0;
+	log_scrolled = 0;
+	log_running = true;
+	log_write(); // it is the book read last from now on
 	switch_screen(ebookreader_screen);
 }
 
@@ -2796,5 +3064,6 @@ void ebookreader_init(gui_config_t *cfg) {
 	theme_register_refresh(menu_theme_refresh);
 
 	lv_obj_add_event_cb(ebookreader_screen, reader_loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(ebookreader_screen, reader_leaving_cb, LV_EVENT_SCREEN_UNLOAD_START, NULL);
 	lv_obj_add_event_cb(ebookreader_screen, reader_unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 }

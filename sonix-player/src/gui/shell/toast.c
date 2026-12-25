@@ -9,6 +9,8 @@
 #include <string.h>
 
 #define TOAST_MS 1400
+// R1 fork 1.5.8: the card a control centre tap answers with, up a little less.
+#define TOAST_BRIEF_MS 1100
 // A longer sentence stays up longer, so it can be read to the end: this much
 // more per character past TOAST_QUICK_CHARS, up to TOAST_MAX_MS.
 #define TOAST_QUICK_CHARS 40
@@ -145,9 +147,9 @@ static void fit_card(const char *text, bool above) {
 }
 
 // How long a message stays: longer for a longer one.
-static uint32_t shown_for(const char *text) {
+static uint32_t shown_for(const char *text, uint32_t least) {
 	size_t length = text ? strlen(text) : 0;
-	uint32_t ms = TOAST_MS;
+	uint32_t ms = least;
 	if (length > TOAST_QUICK_CHARS) {
 		ms += (uint32_t)(length - TOAST_QUICK_CHARS) * TOAST_MS_PER_CHAR;
 	}
@@ -180,9 +182,16 @@ static void show(const lv_image_dsc_t *glyph, lv_color_t colour, const char *tex
 	lv_label_set_text(label, shown);
 	lv_obj_set_hidden(veil, false);
 	lv_obj_move_foreground(veil);
-	lv_timer_set_period(hide_timer, shown_for(shown));
+	lv_timer_set_period(hide_timer, shown_for(shown, TOAST_MS));
 	lv_timer_reset(hide_timer);
 	lv_timer_resume(hide_timer);
+}
+
+void toast_brief(const char *text) {
+	show(NULL, TOAST_GREEN, text);
+	if (card) {
+		lv_timer_set_period(hide_timer, shown_for(text ? tr(text) : "", TOAST_BRIEF_MS));
+	}
 }
 
 void toast_success(const char *text) { show(&icon_circle_check, TOAST_GREEN, text); }

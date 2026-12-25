@@ -388,6 +388,12 @@ static void covers_begin(void) {
 
 void ebookmarkspage_open(void) { switch_screen(ebookmarkspage_screen); }
 
+void ebookmarkspage_open_book(const char *path, const char *name) {
+	snprintf(open_book_path, sizeof(open_book_path), "%s", path);
+	snprintf(open_book_name, sizeof(open_book_name), "%s", name);
+	switch_screen(ebookmarkbookpage_screen);
+}
+
 // Built on arrival rather than in ebookmarkspage_open(), because arriving is not
 // only what the shelf's button does: coming back from one book's marks lands
 // here too, and a bookmark deleted in between has to be gone from the count.

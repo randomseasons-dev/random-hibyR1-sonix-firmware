@@ -24,9 +24,10 @@ Everything this firmware can do on the **HiBy R1**.
 
 - **Main page** - All tracks, Albums, Artists, Album artists, Genres, Years, Favourites, Most played, Playlists and Browse. You can rearrange the tiles and hide the ones you don't use.
 - **Browse** - go through the folders of the card as they are.
-- **Search** across tracks, albums and artists.
-- **Sorting** - by name (A-Z or Z-A), by date added (newest or oldest first) or by year.
-- **A-Z bar** on the side when you scroll a long list.
+- **Search** across tracks, albums and artists. All tracks and Albums also have their own search button.
+- **Sorting** - by name (A-Z or Z-A), by date added (newest or oldest first) or by year. All tracks can also be sorted by artist.
+- **A-Z bar** on the side when you scroll a long list sorted by name or artist.
+- **Listening stats** - time listened, plays, and your most played artists, albums, genres, formats and outputs, for a period you choose.
 - **Sorting works with every alphabet**, ignores upper and lower case and accents, and skips words like "The" at the start (you can turn that off).
 - **Albums with the same name stay apart** when they belong to different artists or folders.
 - **Split artists and genres** - a track with "A & B" or "A feat. B" shows up under both names. You choose the symbols that split them, and you can add names that must never be split.
@@ -70,10 +71,13 @@ Everything this firmware can do on the **HiBy R1**.
 - Swipe on the cover to show the lyrics. Synced lyrics follow the song line by line, and the screen stays on while you read them.
 - Lyrics are read from a `.lrc` or `.txt` file with the same name as the track, or from the tags of the file.
 - **Download from LRCLIB** - when a track has no lyrics, the player can look for them online and you pick the one you want (synced or text only). If Wi-Fi is off, it asks to turn it on and starts the search by itself.
+- **Chords** - the chords button on the lyrics page offers Lyrics only (the default), Lyrics and chords, or Chords only. Chords stand inside the words where they are played, and the one playing now is highlighted.
+  > The R1 works the chords out by listening to the song file, once per song, and saves them on the card. Nothing is sent anywhere. It finds simple major and minor chords and makes mistakes, more of them in busy songs. Most lyrics only say when a line starts, so a chord can be a word or two off. Lyrics without times show the chords in a bar at the top.
+- **Your own chord sheet** - a `.cho`, `.chordpro` or `.crd` file with the same name as the song is used instead, with its exact places.
 
 ## Sound
 
-- **Graphic EQ** - 10 bands, ±12 dB, with 10 presets (Flat, Rock, Pop, Jazz, Classical, Dance, Bass, Treble, Vocal, Acoustic) and as many of your own as you like.
+- **Graphic EQ** - 10 bands, Â±12 dB, with 10 presets (Flat, Rock, Pop, Jazz, Classical, Dance, Bass, Treble, Vocal, Acoustic) and as many of your own as you like.
 - **Parametric EQ (PEQ)** - 10 bands, each with its own frequency, gain, Q and shape (peak, low shelf, high shelf, low pass, high pass), plus a preamp. The graph shows the real curve. Tap a number to type it on a keypad.
   > PEQ presets are `.txt` files in the `PEQ` folder of the card, in the Equalizer APO format.
 - **AutoEq** - type the name of your headphones and the player downloads their correction over Wi-Fi.
@@ -141,14 +145,20 @@ Everything this firmware can do on the **HiBy R1**.
 
 ## E-books
 
-> `.epub` files go in the `Ebook` folder.
+> Books go in the `Ebook` folder: `.epub` `.mobi` `.prc` `.azw` `.azw3` `.fb2` `.txt` `.html`
 
-- EPUB 2 and 3, with covers, pictures, headings, lists, quotes and the table of contents.
+- **Shelf** - the book you are reading is at the top. Filter by reading, to read or finished; sort by recently read, title, author, series or recently added; show covers or a list.
+- **Reading stats** - time read, pages turned, books finished, days in a row and a daily chart.
+- EPUB 2 and 3, with covers, pictures, headings, lists, quotes and the table of contents. Kindle and FB2 books show their covers and chapters too.
+  > Copy-protected Kindle books, PDF and comics cannot be opened. HTML books show no pictures.
 - Japanese books that are written vertically are shown vertically.
-- Text size, line spacing, word spacing and margins.
+- **Text** - Bookerly, Literata, Sans or your own font (from a `Fonts` folder on the card), text size, alignment, line spacing, word spacing, margins and the gap between paragraphs.
 - Three reading themes (Paper, Sepia, Night) and three page-turn animations.
-- **Bookmarks** - double tap the top of a page. Up to 64 per book.
+- **Turn pages** by Swipe, Tap or Both.
+- **Bookmarks** - hold the middle of a page and tap Bookmark, or double tap the top middle. Marked pages show a ribbon. Up to 64 per book.
 - **Reading bar** at the bottom with chapter, page, progress, battery and clock, each one optional.
+- **Keep the screen on while reading**, or not.
+- Swipe down from the top edge of a page for the Control centre.
 
 ## More
 
@@ -163,7 +173,8 @@ Everything this firmware can do on the **HiBy R1**.
 - **Wi-Fi** - see the networks around you, connect, forget, and see the details of the one you are on.
 - **Bluetooth headphones and speakers** - pair, connect and forget. The best codec your device supports is chosen by itself, and you can see the list. The volume can be synced with the headphones, and you can rename your paired devices.
 - **AirPods** - battery for each earbud and the case, and noise control (off, noise cancellation, transparency, adaptive). You choose which modes the stem switches between.
-- **Bluetooth receiver** - a phone or a computer connects to the player and plays through it, like a speaker. The codec and the quality of what comes in are shown.
+- **Bluetooth DAC** - a phone or a computer connects to the player and plays through it. The codec and the quality of what comes in are shown.
+  > The play page shows the title and artist of what the other device is playing, with play, next, previous and lyrics. Some apps and computers send no title; then there is nothing to show or search with.
 - **AirPlay** - play from an iPhone, iPad or Mac on the player.
 - **DLNA** - send music to the player from an app on your phone (needs a microSD card).
 - **Wi-Fi transfer** - open `sonix-transfer.local` (or the address on screen) in a browser on the same Wi-Fi to upload files and folders, download, rename, move and delete, and see hidden files. Music stops while it is on.
@@ -190,7 +201,7 @@ Everything this firmware can do on the **HiBy R1**.
 
 - **Light, Dark and Sepia themes** with a choice of accent colours, and two icon sets: Minimal and Tiles.
 - **Text size** normal or large, **rounded corners**, battery percentage, and clock on the left, in the centre, on the right or hidden.
-- **Brightness** down to 1%, **screen-off time**, and **rotate the screen** by 180°.
+- **Brightness** down to 1%, **screen-off time**, and **rotate the screen** by 180Â°.
 - **Screensaver** - shows the cover of what is playing, or pictures from the `Screensaver` folder.
   > Pictures must be JPEG (not progressive), portrait, and no larger than 480x800.
 - **Boot logo** - the default one follows your theme and accent colour, or pick your own picture.

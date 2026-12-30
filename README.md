@@ -1,22 +1,91 @@
-
+﻿
 ﻿# randomseasons firmware for the HiBy R1
 
-Custom firmware for the **HiBy R1**, and only the R1. It swaps HiBy's music
-app for Sonix Player, an open-source player built with LVGL, and runs on top
-of HiBy's official R1 2.0 system.
+Custom firmware for the **HiBy R1**, and only the R1. It replaces HiBy's music
+app with an open-source player and adds what the R1 was missing: a wireless
+Bluetooth DAC, lyrics with guitar chords, a real ebook reader and phone-like
+gestures.
 
-It started as a fork of [Sonix Player](https://github.com/Tartarus6/sonix-player)
-by Tartarus6 and its community (GPL-3.0). 
-
-Everything the player can do is listed in **[FEATURES.md](FEATURES.md)**.
+**[Download the latest version](https://github.com/randomseasons-dev/random-hibyR1-sonix-firmware/releases/latest)** ·
+[How to install](#install) ·
+[Everything it can do](FEATURES.md)
 
 > **HiBy R1 only.** Never flash this on any other player.
 
-<img width="480" height="800" alt="screenshot-20261215-092106 (1)" src="https://github.com/user-attachments/assets/b618f7cc-4eee-47b8-b9bb-7e25f7b63049" />
-<img width="480" height="800" alt="screenshot-20261215-092120" src="https://github.com/user-attachments/assets/39d8f436-1647-4e40-9806-dde9bb65098e" />
+<p align="center">
+  <img src="docs/images/home.png" width="250" alt="Home page with the play box">
+  <img src="docs/images/lyrics-chords.png" width="250" alt="Lyrics with chords inside the words">
+  <img src="docs/images/ebook-page.png" width="250" alt="A page of a book, justified">
+</p>
+<p align="center">
+  <img src="docs/images/listening-stats.png" width="250" alt="Listening stats">
+  <img src="docs/images/ebook-text-settings.png" width="250" alt="Text settings of the ebook reader">
+  <img src="docs/images/display.png" width="250" alt="Display settings with themes and accent colours">
+</p>
 
-<img width="480" height="800" alt="screenshot-20261215-092303 (1)" src="https://github.com/user-attachments/assets/d2cafcfc-6e5e-4493-8f98-1b96c7f86502" />
+## Highlights
 
+### Bluetooth DAC
+
+Turn the R1 into a wireless DAC for your phone or computer.
+
+- Play from any app on your phone and listen through the R1's headphone output.
+- The play page shows the title and artist of what your phone is playing. Play,
+  next and previous control the phone.
+- Lyrics work for those songs too.
+- With a cable, the R1 is also a **USB DAC** for your computer, up to 384 kHz.
+
+### Lyrics and chords
+
+- Lyrics follow the song line by line. They come from your own files or tags, or
+  are downloaded over Wi-Fi.
+- **Chords inside the words**, where they are played: *(F) Walking down (C) the
+  empty road*. The chord playing now is highlighted.
+- The R1 works the chords out by itself, by listening to the song file. It does
+  this once per song, and nothing is sent anywhere.
+- Choose **Lyrics only**, **Lyrics and chords** or **Chords only**.
+- Got your own chord sheet? Put it next to the song (`.cho`, `.chordpro` or
+  `.crd`) and it is used instead.
+
+> Chords worked out by the R1 are simple major and minor ones, and some will be
+> wrong. Most lyrics only say when a line starts, so a chord can also sit a word
+> or two off.
+
+### Ebook reader
+
+- Opens **EPUB, MOBI, PRC, AZW, AZW3, FB2, TXT and HTML**. Books with copy
+  protection cannot be opened.
+- A shelf with covers, sorting and filters, and the book you are reading on top.
+- Choose the font (or use your own), text size, alignment, spacing and margins.
+- Bookmarks, chapters, three reading themes, and reading stats.
+
+### Gestures
+
+| Do this | To |
+|---|---|
+| Swipe up from the bottom edge | go to the home page |
+| Swipe down from the top edge | open the Control centre, also inside a book |
+| Swipe right | go back |
+| Swipe left on the home page or in a list | open the play page |
+| Swipe left on the play page | show the lyrics |
+| Swipe up from the middle of the play page | open Cover Flow (turn it on in Music settings first) |
+| Swipe or tap in a book | turn the page (choose Swipe, Tap or Both) |
+| Hold the middle of a page in a book | open the reading menu |
+
+### And more
+
+- **Listening stats**: time listened, plays, and your most played artists,
+  albums and genres, for today up to all time.
+- **Your look**: Light, Dark and Sepia themes, six accent colours, two icon sets,
+  and a play box on the home page.
+- **Two play pages**: Standard with the big cover, or a moving Waveform.
+- **Sound**: 10-band EQ, parametric EQ, AutoEq for your headphones, MSEB,
+  crossfeed and DAC filters.
+- **Streaming**: Tidal, Qobuz, internet radio and podcasts, plus AirPlay and DLNA.
+- **Also inside**: audiobooks, a Game Boy emulator, a metronome, a file manager
+  and Wi-Fi transfer.
+
+The full list is in **[FEATURES.md](FEATURES.md)**.
 
 ## Install
 
@@ -376,13 +445,18 @@ sonix-player/
 └── Makefile
 FEATURES.md                 what the player can do
 PATCHES.md                  the driver patches
+docs/images/                the pictures on this page
 ```
 
 ---
 
 ## Thanks
 
-To [Tartarus6](https://github.com/Tartarus6),
+This firmware started as a fork of
+[Sonix Player](https://github.com/Tartarus6/sonix-player) by Tartarus6 and its
+community (GPL-3.0), and runs on top of HiBy's official R1 2.0 system.
+
+Thanks to [Tartarus6](https://github.com/Tartarus6),
 [noisetta](https://github.com/noisetta),
 [endgame47](https://github.com/endgame47),
 [hkhrithik007](https://github.com/hkhrithik007),

@@ -1,5 +1,6 @@
 #include "player.h"
 
+#include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1441,9 +1442,10 @@ static int lyrics_col_w; // what a line of words has across
 // The lines on show are then not those of the words: lyrics_shown() is what the
 // column is made of, which with the chords off is the words themselves.
 //
-//   chords over words   timed words, the chords of each line in a row over it,
-//                       with a line in front for what is played before the
-//                       singing; from a chord sheet, over the very syllable
+//   chords with words   in the words where they are played, "down (Am) the
+//                       road", always in front of a whole word (1.6.0); what is
+//                       played while nobody sings has lines of its own. See
+//                       chords_time_line() for how the word is found
 //   chords alone        four to a line, following the song
 //   words without times cannot be told which chord goes where: they stay as
 //                       they are, with the chord of the moment and the next few
@@ -1452,14 +1454,17 @@ typedef enum { CHORD_VIEW_OFF = 0, CHORD_VIEW_WITH, CHORD_VIEW_ONLY } chord_view
 
 typedef struct {
 	int line;
-	int at;		// the character it stands over, -1 for a row of its own
+	int at;		// the character it stands at, -1 for a row of its own
 	int32_t ms; // when it is played, -1 when that is not known
-	char name[12];
+	char name[16];
 	lv_obj_t *label;
 } chord_mark_t;
 
-#define CHORD_ROW_H 34
 #define CHORD_PAD 6
+#define CHORD_PAD_IN 3		 // among the words
+#define CHORD_AT_END INT_MAX // after the last word
+#define CHORD_PAUSE_MS 2500	 // this long after the last word, a line of its own
+#define CHORD_WORDS_MAX 80
 #define CHORD_GAP 14
 #define CHORD_BAR_H 44
 #define CHORD_LINE_MARKS 24
@@ -1468,6 +1473,7 @@ static chord_view_t chord_view;
 static bool chord_view_read;
 static lyrics_t chord_lines; // the lines made for the chords; the words are lyrics_cur's
 static bool chord_lines_on;
+static char *chord_words; // the text of those lines that have chords in them
 static chord_mark_t *chord_marks;
 static int chord_mark_n;
 static int chord_lit = -1;
@@ -1573,7 +1579,7 @@ static void chord_mark_add(int line, int at, int32_t ms, const char *name) {
 	m->line = line;
 	m->at = at;
 	m->ms = ms;
-	snprintf(m->name, sizeof(m->name), "%s", name);
+	snprintf(m->name, sizeof(m->name), chord_view == CHORD_VIEW_WITH ? "(%.12s)" : "%.12s", name);
 	m->label = NULL;
 }
 
@@ -1586,27 +1592,292 @@ static int chord_at(int32_t ms) {
 	return found;
 }
 
-// The chords of the line sung from `from` to `to`: the one that sounds as it
-// begins, and every change until the next. A change just after a line begins, or
-// just before the next one does, is that line's own.
-static void chords_of_line(int line, int32_t from, int32_t to) {
-	int n = 0;
-	int i = chord_at(from + 300);
-	if (i < 0) {
-		i = 0;
+// The next character of `text`, and how many bytes it takes; 0 at the end.
+static uint32_t next_char(const char *text, int *bytes) {
+	const unsigned char *p = (const unsigned char *)text;
+	int n = p[0] == 0 ? 0 : p[0] < 0xC0 ? 1 : p[0] < 0xE0 ? 2 : p[0] < 0xF0 ? 3 : 4;
+	uint32_t c = n < 2 ? p[0] : p[0] & (0x7F >> n);
+	for (int i = 1; i < n; i++) {
+		if ((p[i] & 0xC0) != 0x80) {
+			n = i;
+			break;
+		}
+		c = (c << 6) | (p[i] & 0x3F);
 	}
-	for (; i < chord_list_n && n < CHORD_LINE_MARKS; i++) {
-		int32_t ms = (int32_t)chord_list[i].ms;
-		if (n > 0 && ms > to - 200) {
+	*bytes = n;
+	return c;
+}
+
+// The words of a line: where each one starts, and how long it takes to sing next
+// to the others -- its letters, and a little for being a word at all. Chinese
+// and Japanese are written without spaces: there every character is one.
+typedef struct {
+	int at;
+	int weight;
+	int32_t ms; // from the start of the line
+} sung_word_t;
+
+static int sung_words(const char *text, sung_word_t *out, int max) {
+	int n = 0, at = 0;
+	bool in_word = false;
+	int bytes;
+	for (uint32_t c; (c = next_char(text, &bytes)) != 0; text += bytes) {
+		bool space = c == ' ' || c == '\t' || c == 0xA0 || c == 0x3000;
+		bool own = (c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF);
+		if (space) {
+			in_word = false;
+		} else {
+			if ((!in_word || own) && n < max) {
+				out[n++] = (sung_word_t){.at = at, .weight = 2};
+			}
+			if (n > 0) {
+				out[n - 1].weight++;
+			}
+			in_word = !own;
+		}
+		at++;
+	}
+	return n;
+}
+
+static int by_int(const void *a, const void *b) {
+	int x = *(const int *)a, y = *(const int *)b;
+	return x < y ? -1 : x > y;
+}
+
+// How long one unit of weight takes in this song: the middle one of what its
+// lines take, which the few with a long pause after them do not move.
+static int sung_pace(void) {
+	static int pace[256];
+	int n = 0;
+	for (int i = 0; i + 1 < lyrics_cur.count && n < (int)(sizeof(pace) / sizeof(pace[0])); i++) {
+		sung_word_t word[CHORD_WORDS_MAX];
+		int words = sung_words(lyrics_cur.lines[i].text, word, CHORD_WORDS_MAX);
+		int weight = 0;
+		for (int k = 0; k < words; k++) {
+			weight += word[k].weight;
+		}
+		int32_t slot = lyrics_cur.lines[i + 1].ms - lyrics_cur.lines[i].ms;
+		if (weight > 0 && slot > 0) {
+			pace[n++] = (int)(slot / weight);
+		}
+	}
+	if (n < 4) {
+		return 70;
+	}
+	qsort(pace, (size_t)n, sizeof(pace[0]), by_int);
+	return LV_CLAMP(25, pace[n / 2], 250);
+}
+
+// When each word of line `i` is sung, and when the last one is over. From the
+// file's own times where it has them; otherwise the file only says when the
+// line begins, and the words are spread over it at the pace of the song.
+static int chords_time_line(int i, int32_t to, int pace, sung_word_t *word, int32_t *over) {
+	const char *text = lyrics_cur.lines[i].text;
+	int32_t from = lyrics_cur.lines[i].ms;
+	int n = sung_words(text, word, CHORD_WORDS_MAX);
+	*over = 0;
+	if (n == 0) {
+		return 0;
+	}
+
+	int first = 0, last = lyrics_cur.word_count;
+	while (first < last) { // they are in the order of the lines
+		int mid = (first + last) / 2;
+		if (lyrics_cur.words[mid].line < i) {
+			first = mid + 1;
+		} else {
+			last = mid;
+		}
+	}
+	last = first;
+	while (last < lyrics_cur.word_count && lyrics_cur.words[last].line == i) {
+		last++;
+	}
+	if (last - first >= 2) {
+		int s = first;
+		for (int k = 0; k < n; k++) {
+			while (s + 1 < last && lyrics_cur.words[s + 1].at <= word[k].at) {
+				s++;
+			}
+			word[k].ms = lyrics_cur.words[s].ms - from;
+		}
+		const lyrics_word_t *end = &lyrics_cur.words[last - 1];
+		*over = end->at > word[n - 1].at ? end->ms - from : word[n - 1].ms + 500;
+		return n;
+	}
+
+	int64_t weight = 0;
+	for (int k = 0; k < n; k++) {
+		weight += word[k].weight;
+	}
+	int64_t length = weight * pace;
+	int64_t slot = ((int64_t)to - from) * 9 / 10;
+	if (length > slot) {
+		length = slot;
+	}
+	int64_t before = 0;
+	for (int k = 0; k < n; k++) {
+		word[k].ms = (int32_t)(length * before / weight);
+		before += word[k].weight;
+	}
+	*over = (int32_t)length;
+	return n;
+}
+
+// The chords played from `from` to `to`, during line `i` of the words (-1 before
+// the first): the one that sounds as it begins, and every change until the next.
+// A change just after a line begins, or just before the next one does, is that
+// line's own. They go into the column's last line, each in front of the word
+// that is sung nearest to it; the ones after the words stand behind them, or
+// after a pause in a line of their own, which is added.
+static void chords_of_line(int i, int32_t from, int32_t to, int pace) {
+	sung_word_t word[CHORD_WORDS_MAX];
+	int32_t over = 0;
+	int words = i >= 0 ? chords_time_line(i, to, pace, word, &over) : 0;
+	int line = chord_lines.count - 1;
+	bool pause = words == 0;
+	int n = 0;
+	int k = 0;
+	int c = chord_at(from + 300);
+	if (c < 0) {
+		c = 0;
+	}
+	for (; c < chord_list_n && n < CHORD_LINE_MARKS; c++) {
+		int32_t ms = (int32_t)chord_list[c].ms;
+		if (ms > to || (n > 0 && ms > to - 200)) {
 			break;
 		}
-		if (ms > to) {
-			break;
+		if (chord_list[c].chord == CHORD_NONE) {
+			continue;
 		}
-		if (chord_list[i].chord != CHORD_NONE) {
-			chord_mark_add(line, -1, ms, chords_name(chord_list[i].chord, chord_flats));
-			n++;
+		int32_t in = ms > from ? ms - from : 0;
+		if (!pause && in > over + CHORD_PAUSE_MS && to - ms > 1500) {
+			pause = true;
+			chord_lines.lines[chord_lines.count].ms = ms;
+			chord_lines.lines[chord_lines.count].text = "";
+			line = chord_lines.count++;
 		}
+		int at = -1;
+		if (!pause) {
+			for (int next = k + 1; next < words; next++) {
+				if (LV_ABS(word[next].ms - in) < LV_ABS(word[k].ms - in)) {
+					k = next;
+				}
+			}
+			// Nearer to the end of the last word than to its beginning.
+			at = in - word[k].ms > over - in && k == words - 1 ? CHORD_AT_END : word[k].at;
+		}
+		chord_mark_add(line, at, ms, chords_name(chord_list[c].chord, chord_flats));
+		n++;
+	}
+}
+
+static int chord_width(const char *name, const lv_font_t *font, int pad) {
+	lv_point_t size;
+	lv_text_get_size(&size, name, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+	return size.x + 2 * pad;
+}
+
+// How many no-break spaces, each `blank` wide, leave room for `width`.
+static int chord_blanks(int width, int blank) { return (width + blank - 1) / blank; }
+
+static int chord_blank(void) {
+	int blank = lv_font_get_glyph_width(&font_ui_26, 0xA0, 0xA0);
+	return blank < 2 ? 2 : blank;
+}
+
+// The word a chord goes in front of: the one it stands in, or the next one.
+static int chord_word(int at, const sung_word_t *word, int words) {
+	for (int i = 0; i < words; i++) {
+		if (at < word[i].at + word[i].weight - 2) {
+			return word[i].at;
+		}
+	}
+	return CHORD_AT_END;
+}
+
+// Makes room for the chords in the words of their lines: as many no-break
+// spaces as a chord is wide, where its label is put once the words are laid out
+// (chords_place()). No-break, so that no chord is torn apart and none is left
+// behind at the end of a row by the word it belongs to.
+static void chords_weave(void) {
+	const lv_font_t *font = &font_ui_26;
+	int blank = chord_blank();
+	size_t size = 1;
+	for (int m = 0; m < chord_mark_n; m++) {
+		if (chord_marks[m].at < 0) {
+			continue;
+		}
+		if (m == 0 || chord_marks[m - 1].line != chord_marks[m].line) {
+			size += strlen(chord_lines.lines[chord_marks[m].line].text) + 1;
+		}
+		size += 2 * (size_t)chord_blanks(chord_width(chord_marks[m].name, font, CHORD_PAD_IN), blank) + 4;
+	}
+	if (size == 1) {
+		return;
+	}
+	chord_words = malloc(size);
+	if (!chord_words) {
+		for (int m = 0; m < chord_mark_n; m++) {
+			chord_marks[m].at = -1; // in a row over the words, then
+		}
+		return;
+	}
+
+	char *w = chord_words;
+	for (int m = 0; m < chord_mark_n;) {
+		int line = chord_marks[m].line;
+		int end = m;
+		while (end < chord_mark_n && chord_marks[end].line == line) {
+			end++;
+		}
+		if (chord_marks[m].at < 0) {
+			m = end;
+			continue;
+		}
+		const char *text = chord_lines.lines[line].text;
+		sung_word_t word[CHORD_WORDS_MAX];
+		int words = sung_words(text, word, CHORD_WORDS_MAX);
+		const char *made = w;
+		for (int i = m; i < end; i++) {
+			chord_marks[i].at = chord_word(chord_marks[i].at, word, words);
+		}
+		int put = 0; // characters written
+		for (int at = 0;; at++) {
+			int bytes;
+			bool over = next_char(text, &bytes) == 0;
+			for (; m < end && (over || chord_marks[m].at <= at); m++) {
+				if (over) {
+					*w++ = ' ';
+					put++;
+				}
+				int blanks = chord_blanks(chord_width(chord_marks[m].name, font, CHORD_PAD_IN), blank);
+				chord_marks[m].at = put;
+				put += blanks;
+				for (; blanks > 0; blanks--) {
+					*w++ = '\xC2';
+					*w++ = '\xA0';
+				}
+				if (!over && m + 1 < end && chord_marks[m + 1].at <= at) {
+					*w++ = ' '; // a row may end between two chords
+					put++;
+				} else if (!over) {
+					*w++ = '\xC2'; // but not between a chord and its word
+					*w++ = '\xA0';
+					put++;
+				}
+			}
+			if (over) {
+				break;
+			}
+			memcpy(w, text, (size_t)bytes);
+			w += bytes;
+			text += bytes;
+			put++;
+		}
+		*w++ = '\0';
+		chord_lines.lines[line].text = made;
 	}
 }
 
@@ -1614,12 +1885,14 @@ static void chords_of_line(int line, int32_t from, int32_t to) {
 // chords heard, and the choice made.
 static void chords_compose(void) {
 	free(chord_lines.lines);
+	free(chord_words);
+	chord_words = NULL;
 	memset(&chord_lines, 0, sizeof(chord_lines));
 	chord_lines_on = false;
 	chord_mark_n = 0;
 	chord_lit = -1;
 	chord_bar_lit = -2;
-	chord_place_due = false;
+	chord_place_due = false; // for the words to be laid out
 	chord_bar_on = false;
 	chord_list_n = 0;
 	chord_state = CHORDS_IDLE;
@@ -1644,7 +1917,8 @@ static void chords_compose(void) {
 		return;
 	}
 
-	int room = (lyrics_cur.mark_count > 0 || !only ? words : chord_list_n / 4) + 2;
+	// Of timed words every line may have one more after it, for a pause.
+	int room = (lyrics_cur.mark_count > 0 ? words : !only ? 2 * words : chord_list_n / 4) + 2;
 	chord_lines.lines = calloc((size_t)room, sizeof(*chord_lines.lines));
 	if (!chord_lines.lines) {
 		return;
@@ -1670,6 +1944,7 @@ static void chords_compose(void) {
 				chord_mark_add(line, bare ? -1 : lyrics_cur.marks[m].at, -1, lyrics_cur.marks[m].name);
 			}
 		}
+		chords_weave();
 		return;
 	}
 
@@ -1695,25 +1970,26 @@ static void chords_compose(void) {
 	}
 	int32_t first = lyrics_cur.lines[0].ms;
 	if (first > 2500) {
-		int before = chord_mark_n;
-		chords_of_line(0, 0, first);
-		if (chord_mark_n > before) {
-			chord_lines.lines[0].ms = 0;
-			chord_lines.lines[0].text = "";
-			chord_lines.count = 1;
+		chord_lines.lines[0].ms = 0;
+		chord_lines.lines[0].text = "";
+		chord_lines.count = 1;
+		chords_of_line(-1, 0, first, 0);
+		if (chord_mark_n == 0) {
+			chord_lines.count = 0; // nothing is played before the words
 		}
 	}
+	int pace = sung_pace();
 	for (int i = 0; i < words; i++) {
-		int line = chord_lines.count++;
-		chord_lines.lines[line] = lyrics_cur.lines[i];
+		chord_lines.lines[chord_lines.count++] = lyrics_cur.lines[i];
 		int32_t to = i + 1 < words ? lyrics_cur.lines[i + 1].ms : INT32_MAX;
 		if (to > lyrics_cur.lines[i].ms) {
-			chords_of_line(line, lyrics_cur.lines[i].ms, to);
+			chords_of_line(i, lyrics_cur.lines[i].ms, to, pace);
 		}
 	}
+	chords_weave();
 }
 
-static const lv_font_t *chord_font(void) { return chords_view() == CHORD_VIEW_ONLY ? &font_ui_28 : &font_ui_24; }
+static const lv_font_t *chord_font(void) { return chords_view() == CHORD_VIEW_ONLY ? &font_ui_28 : &font_ui_26; }
 
 static void chord_paint(int index, bool lit) {
 	if (index < 0 || index >= chord_mark_n || !chord_marks[index].label) {
@@ -1743,21 +2019,20 @@ static void chords_repaint(void) {
 }
 
 // The labels of one line's chords, marks[from..to), over `line`. Those in a row
-// are placed at once, in the middle and in as many rows as they need; those over
-// a syllable wait for the words to be laid out (chords_place()).
+// are placed at once, in the middle and in as many rows as they need; those among
+// the words wait for the words to be laid out (chords_place()).
 static void chords_build_line(lv_obj_t *line, bool bare, int from, int to) {
 	const lv_font_t *font = chord_font();
+	int hor = chord_marks[from].at >= 0 ? CHORD_PAD_IN : CHORD_PAD;
 	int width[CHORD_LINE_MARKS * 2];
 	int n = 0;
 	for (int i = from; i < to && n < (int)(sizeof(width) / sizeof(width[0])); i++, n++) {
-		lv_point_t size;
-		lv_text_get_size(&size, chord_marks[i].name, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-		width[n] = size.x + 2 * CHORD_PAD;
+		width[n] = chord_width(chord_marks[i].name, font, hor);
 		lv_obj_t *label = lv_label_create(line);
 		lv_label_set_text(label, chord_marks[i].name);
 		lv_obj_set_ignore_layout(label, true);
 		lv_obj_set_style_text_font(label, font, 0);
-		lv_obj_set_style_pad_hor(label, CHORD_PAD, 0);
+		lv_obj_set_style_pad_hor(label, hor, 0);
 		lv_obj_set_style_radius(label, 8, 0);
 		lv_obj_set_size(label, width[n], lv_font_get_line_height(font));
 		lv_obj_set_clickable(label, false);
@@ -1769,8 +2044,6 @@ static void chords_build_line(lv_obj_t *line, bool bare, int from, int to) {
 		return;
 	}
 	if (chord_marks[from].at >= 0) {
-		lv_obj_set_style_pad_top(line, CHORD_ROW_H, 0);
-		lv_obj_set_style_text_line_space(line, CHORD_ROW_H, 0);
 		chord_place_due = true;
 		return;
 	}
@@ -1800,15 +2073,15 @@ static void chords_build_line(lv_obj_t *line, bool bare, int from, int to) {
 	}
 }
 
-// Puts the chords of a chord sheet over their syllables. Needs the words laid
-// out, which a hidden page is not.
+// Puts the chords into the room made for them among the words. Needs the words
+// laid out, which a hidden page is not.
 static void chords_place(void) {
 	if (!chord_place_due || !lyrics_view || !lyrics_pane || lv_obj_is_hidden(lyrics_pane)) {
 		return;
 	}
 	chord_place_due = false;
 	lv_obj_update_layout(lyrics_view);
-	int line = -1, right = 0, row = -1;
+	int blank = chord_blank();
 	for (int i = 0; i < chord_mark_n; i++) {
 		chord_mark_t *m = &chord_marks[i];
 		if (!m->label || m->at < 0) {
@@ -1816,18 +2089,12 @@ static void chords_place(void) {
 		}
 		lv_point_t at;
 		lv_label_get_letter_pos(lv_obj_get_parent(m->label), (uint32_t)m->at, &at);
-		int x = at.x - CHORD_PAD;
-		if (m->line == line && at.y == row && x < right) {
-			x = right; // two chords on one syllable stand side by side
-		}
 		int w = lv_obj_get_style_width(m->label, 0);
+		int x = at.x + (chord_blanks(w, blank) * blank - w) / 2; // in the middle of its room
 		if (x + w > lyrics_col_w) {
 			x = lyrics_col_w - w;
 		}
-		lv_obj_set_pos(m->label, x < 0 ? 0 : x, at.y - CHORD_ROW_H);
-		line = m->line;
-		row = at.y;
-		right = x + w;
+		lv_obj_set_pos(m->label, x < 0 ? 0 : x, at.y);
 	}
 }
 

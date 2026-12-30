@@ -215,17 +215,46 @@ static bool line_has_time(const char *line) {
 	return end && parse_time(line + 1, (size_t)(end - line - 1), &ms);
 }
 
-// Word stamps from enhanced LRC ("<00:12.34>") taken out of the text, in place.
-static void strip_word_stamps(char *text) {
+#define WORDS_MAX 20000
+
+typedef struct {
+	lyrics_word_t *list;
+	int count, cap;
+} words_t;
+
+static void add_word(words_t *words, int at, int32_t ms) {
+	if (words->count >= WORDS_MAX) {
+		return;
+	}
+	if (words->count == words->cap) {
+		int grown = words->cap ? words->cap * 2 : 256;
+		lyrics_word_t *more = realloc(words->list, (size_t)grown * sizeof(*more));
+		if (!more) {
+			return;
+		}
+		words->list = more;
+		words->cap = grown;
+	}
+	words->list[words->count++] = (lyrics_word_t){.line = -1, .at = at, .ms = ms};
+}
+
+// Word stamps from enhanced LRC ("<00:12.34>") taken out of the text, in place,
+// and kept in `words`.
+static void strip_word_stamps(char *text, words_t *words) {
 	char *w = text;
+	int at = 0;
 	for (char *r = text; *r;) {
 		if (*r == '<') {
 			char *end = strchr(r, '>');
 			int32_t ms;
 			if (end && parse_time(r + 1, (size_t)(end - r - 1), &ms)) {
+				add_word(words, at, ms);
 				r = end + 1;
 				continue;
 			}
+		}
+		if (((unsigned char)*r & 0xC0) != 0x80) {
+			at++;
 		}
 		*w++ = *r++;
 	}
@@ -246,6 +275,7 @@ static char *trim(char *s) {
 typedef struct {
 	lyrics_line_t line;
 	int order;
+	int word, words; // its stamps, from here and so many
 } sortable_t;
 
 static int by_time(const void *a, const void *b) {
@@ -272,6 +302,8 @@ static bool add_line(sortable_t **lines, int *count, int *cap, int32_t ms, const
 	(*lines)[*count].line.ms = ms;
 	(*lines)[*count].line.text = text;
 	(*lines)[*count].order = *count;
+	(*lines)[*count].word = 0;
+	(*lines)[*count].words = 0;
 	(*count)++;
 	return true;
 }
@@ -300,6 +332,7 @@ static bool parse(char *text, lyrics_t *out) {
 	int cap = 0;
 	int32_t offset = 0;
 	bool blank_pending = false;
+	words_t words = {0};
 
 	char *p = text;
 	while (p && *p) {
@@ -336,11 +369,17 @@ static bool parse(char *text, lyrics_t *out) {
 			line = end + 1;
 		}
 		line = trim(line);
-		strip_word_stamps(line);
+		int first_word = words.count;
+		strip_word_stamps(line, &words);
 
 		if (synced) {
 			for (int i = 0; i < time_count; i++) {
 				add_line(&lines, &count, &cap, times[i], line);
+			}
+			// Sung more than once, the stamps are true of one time only.
+			if (time_count == 1 && count > 0 && lines[count - 1].line.text == line) {
+				lines[count - 1].word = first_word;
+				lines[count - 1].words = words.count - first_word;
 			}
 		} else if (!header || line[0]) {
 			// Untimed: kept as written, one empty line between verses at most,
@@ -360,6 +399,7 @@ static bool parse(char *text, lyrics_t *out) {
 
 	if (count == 0) {
 		free(lines);
+		free(words.list);
 		return false;
 	}
 
@@ -376,12 +416,23 @@ static bool parse(char *text, lyrics_t *out) {
 	out->lines = malloc((size_t)count * sizeof(*out->lines));
 	if (!out->lines) {
 		free(lines);
+		free(words.list);
 		return false;
+	}
+	if (synced && words.count > 0) {
+		out->words = malloc((size_t)words.count * sizeof(*out->words));
 	}
 	for (int i = 0; i < count; i++) {
 		out->lines[i] = lines[i].line;
+		for (int w = 0; out->words && w < lines[i].words; w++) {
+			lyrics_word_t *word = &out->words[out->word_count++];
+			*word = words.list[lines[i].word + w];
+			word->line = i;
+			word->ms -= offset;
+		}
 	}
 	free(lines);
+	free(words.list);
 	out->count = count;
 	out->synced = synced;
 	return true;
@@ -697,6 +748,7 @@ void lyrics_free(lyrics_t *lyrics) {
 	free(lyrics->lines);
 	free(lyrics->arena);
 	free(lyrics->marks);
+	free(lyrics->words);
 	memset(lyrics, 0, sizeof(*lyrics));
 }
 

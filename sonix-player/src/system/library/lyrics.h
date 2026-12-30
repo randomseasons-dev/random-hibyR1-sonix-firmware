@@ -30,6 +30,14 @@ typedef struct {
 	char name[12];
 } lyrics_mark_t;
 
+// R1 fork 1.6.0: when a word of a timed line is sung, from enhanced LRC
+// ("<00:12.34>"). A stamp after the last word says when that one ends.
+typedef struct {
+	int line;
+	int at; // the character it stands before
+	int32_t ms;
+} lyrics_word_t;
+
 typedef struct {
 	lyrics_line_t *lines;
 	int count;
@@ -37,6 +45,8 @@ typedef struct {
 	char *arena; // the text every line points into
 	lyrics_mark_t *marks; // in the order of the lines, NULL when there are none
 	int mark_count;
+	lyrics_word_t *words; // in the order of the lines, NULL when there are none
+	int word_count;
 } lyrics_t;
 
 // Reads the lyrics of `path`. `title` is the track's title, for the files

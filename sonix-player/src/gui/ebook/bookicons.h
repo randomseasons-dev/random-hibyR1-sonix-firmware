@@ -19,6 +19,8 @@ extern const lv_image_dsc_t icon_books_mark;
 extern const lv_image_dsc_t icon_books_done;
 extern const lv_image_dsc_t icon_books_again;
 extern const lv_image_dsc_t icon_books_unmarked;
+extern const lv_image_dsc_t icon_books_settings;
+extern const lv_image_dsc_t icon_chords; // on the lyrics page
 extern const lv_image_dsc_t icon_books_marked;
 
 #endif /* BOOKICONS_H */

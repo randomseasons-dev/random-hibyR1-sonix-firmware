@@ -18,6 +18,7 @@
 #include "src/gui/settings/musicsettings.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
+#include "src/gui/library/search.h"
 #include "src/gui/shell/popover.h"
 #include "src/gui/shell/settingsrow.h"
 #include "src/gui/nowplaying/trackmenu.h"
@@ -234,6 +235,7 @@ typedef struct {
 	lv_obj_t *play_menu_random_album; // ...whose "albums in random order" row comes and goes
 	lv_obj_t *play_menu_queue_random; // R1 fork 1.5.4: "a random track/album to the queue"
 	lv_obj_t *sort_btn;	   // A-Z / Z-A
+	lv_obj_t *search_btn;  // looks within this list only
 	lv_obj_t *sort_icon;
 	lv_obj_t *album_btn;   // tracks screen only: group an artist's tracks by album
 	lv_obj_t *reorder_btn; // playlists only: put the list in hand-order mode
@@ -1269,13 +1271,14 @@ static void sel_clear(panel_t *p) {
 // The corner's usual buttons, in the order medialist_open() shows them, for
 // saving and bringing back around the mode.
 static lv_obj_t **corner_usual(panel_t *p, int *count) {
-	static lv_obj_t *buttons[5];
+	static lv_obj_t *buttons[6];
 	buttons[0] = p->album_btn;
 	buttons[1] = p->reorder_btn;
 	buttons[2] = p->play_btn;
 	buttons[3] = p->reverse_btn;
 	buttons[4] = p->sort_btn;
-	*count = 5;
+	buttons[5] = p->search_btn;
+	*count = 6;
 	return buttons;
 }
 
@@ -2974,6 +2977,15 @@ static void grip_cb(lv_event_t *e) {
 	drop_line_show(p, drag_to > drag_from ? drag_to + 1 : drag_to);
 }
 
+// The magnifier on All tracks and on Albums (R1 fork 1.5.10).
+static void search_clicked_cb(lv_event_t *e) {
+	if (player_sheet_drag_active() || switcher_back_drag_active()) {
+		return;
+	}
+	panel_t *p = lv_event_get_user_data(e);
+	search_open_in(p->kind);
+}
+
 // The corner button: on turns the mode on, on again turns it off. There is
 // nothing to save at the second press -- every drop was written when it
 // happened -- so this only says what changed.
@@ -3863,6 +3875,9 @@ static void build_panel(panel_t *p, gui_config_t *cfg, bool is_tracks, int slot_
 	// A-Z, and Z-A when it has been pressed.
 	p->sort_btn = corner_button(p->corner, &icon_sort_az, sort_clicked_cb, p);
 	p->sort_icon = lv_obj_get_child(p->sort_btn, 0);
+
+	// R1 fork 1.5.10: a search of this list alone, on All tracks and Albums.
+	p->search_btn = corner_button(p->corner, &icon_search, search_clicked_cb, p);
 
 	// Selection mode's buttons, last so that they sit at the right edge: add
 	// the chosen rows to the queue, to the favourites, to a playlist, take them
@@ -5077,6 +5092,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	show_corner(p->play_btn, want_play);
 	show_corner(p->sort_btn, want_sort);
 	show_corner(p->reverse_btn, want_reverse);
+	bool want_search = filter == LIBRARY_FILTER_NONE && (kind == LIBRARY_LIST_TRACKS || kind == LIBRARY_LIST_ALBUMS);
+	show_corner(p->search_btn, want_search);
 
 	// The heading stops where the corner shelf starts, and the shelf is a
 	// different width on every one of these lists, so the heading is told how
@@ -5084,7 +5101,7 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	// long title -- a translated list name, or an album's own name -- otherwise
 	// runs under them.
 	int corner_buttons = (want_album ? 1 : 0) + (want_play ? 1 : 0) + (want_sort ? 1 : 0) + (want_reverse ? 1 : 0) +
-						 (want_reorder ? 1 : 0);
+						 (want_reorder ? 1 : 0) + (want_search ? 1 : 0);
 	p->corner_slots = corner_buttons;
 	settingsrow_title_corner_slots(p->title_label, p->cfg, corner_buttons);
 
@@ -5099,8 +5116,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 		lv_obj_set_style_image_recolor(lv_obj_get_child(p->reverse_btn, 0),
 									   fav_reversed ? theme()->accent_text : theme()->text_primary, 0);
 	}
-	// R1 fork 1.5.4: by artist is not by title either, so no letter strip.
-	bool by_date = sort_by_date(p) || sort_by_year(p) || (sort_can_artist(p->kind, p->filter) && sort_is_artist(p->kind));
+	bool by_artist = sort_can_artist(p->kind, p->filter) && sort_is_artist(p->kind);
+	bool by_date = !by_artist && (sort_by_date(p) || sort_by_year(p));
 	sort_icon_paint(p);
 	lv_obj_move_foreground(p->corner);
 
@@ -5158,7 +5175,8 @@ void medialist_open(const char *title, library_list_t kind, library_filter_t fil
 	p->index_wanted = !by_date && ((kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_NONE) ||
 								   (kind == LIBRARY_LIST_ALBUMS && !artist_albums) || kind == LIBRARY_LIST_ARTISTS ||
 								   kind == LIBRARY_LIST_ALBUM_ARTISTS);
-	index_rebuild(p, p->index_wanted, sortable && sort_is_desc(kind));
+	// By artist its letters are the artists' (R1 fork 1.5.10).
+	index_rebuild(p, p->index_wanted, desc);
 
 	// The list's real height before anything is worked out from it. Until its
 	// screen has been shown once nothing has laid it out, and the height LVGL
@@ -5225,6 +5243,7 @@ void medialist_open_paths(const char *title, const char *const *paths, const cha
 	// circle-play is not one of them: it orders the queue, not the list.
 	show_corner(p->play_btn, true);
 	show_corner(p->sort_btn, false);
+	show_corner(p->search_btn, false);
 	show_corner(p->album_btn, false);
 	show_corner(p->reverse_btn, false);
 	p->corner_slots = 1;

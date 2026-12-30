@@ -19,6 +19,7 @@
 #include "src/gui/nowplaying/cover.h"
 #include "src/system/ebook/booklib.h"
 #include "src/system/audio/envelope.h"
+#include "src/system/audio/chords.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/gui.h"
 #include "src/gui/shell/switcher.h"
@@ -2266,6 +2267,7 @@ int main(int argc, char **argv) {
 
 	// How loud each song is as it goes, for the player's Waveform page.
 	envelope_set_cache_dir(gui_cfg.sd_root_path);
+	chords_set_cache_dir(gui_cfg.sd_root_path);
 
 	// User playlists: plain .m3u files in <card>/Playlist.
 	playlists_init(gui_cfg.sd_root_path);

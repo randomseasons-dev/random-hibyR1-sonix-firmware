@@ -15,7 +15,9 @@
 #include "src/gui/nowplaying/coverflow.h"
 #include "src/gui/nowplaying/coverloader.h"
 #include "src/gui/nowplaying/pulse.h"
+#include "src/system/audio/chords.h"
 #include "src/system/audio/envelope.h"
+#include "src/gui/ebook/bookicons.h"
 #include "src/gui/nowplaying/lyricsearch.h"
 #include "src/gui/library/medialist.h"
 #include "src/gui/fonts/fonts.h"
@@ -1430,13 +1432,65 @@ static bool lyrics_centred;		   // the lit line is where it belongs
 static lv_image_dsc_t lyrics_mask;
 static uint8_t *lyrics_mask_pixels;
 static int lyrics_view_h;
+static int lyrics_col_w; // what a line of words has across
+
+// R1 fork 1.5.10: the chords, with the words or instead of them.
+//
+// Off to begin with. From a chord sheet beside the file where there is one
+// (lyrics_load_chords()), and otherwise worked out from the sound (chords.h).
+// The lines on show are then not those of the words: lyrics_shown() is what the
+// column is made of, which with the chords off is the words themselves.
+//
+//   chords over words   timed words, the chords of each line in a row over it,
+//                       with a line in front for what is played before the
+//                       singing; from a chord sheet, over the very syllable
+//   chords alone        four to a line, following the song
+//   words without times cannot be told which chord goes where: they stay as
+//                       they are, with the chord of the moment and the next few
+//                       in a bar over the column
+typedef enum { CHORD_VIEW_OFF = 0, CHORD_VIEW_WITH, CHORD_VIEW_ONLY } chord_view_t;
+
+typedef struct {
+	int line;
+	int at;		// the character it stands over, -1 for a row of its own
+	int32_t ms; // when it is played, -1 when that is not known
+	char name[12];
+	lv_obj_t *label;
+} chord_mark_t;
+
+#define CHORD_ROW_H 34
+#define CHORD_PAD 6
+#define CHORD_GAP 14
+#define CHORD_BAR_H 44
+#define CHORD_LINE_MARKS 24
+
+static chord_view_t chord_view;
+static bool chord_view_read;
+static lyrics_t chord_lines; // the lines made for the chords; the words are lyrics_cur's
+static bool chord_lines_on;
+static chord_mark_t *chord_marks;
+static int chord_mark_n;
+static int chord_lit = -1;
+static bool chord_place_due;
+static chord_t chord_list[CHORDS_MAX];
+static int chord_list_n;
+static bool chord_flats;
+static chords_state_t chord_state;
+static unsigned chord_seen;
+static char chord_asked[1024];
+static lv_obj_t *chord_bar;
+static bool chord_bar_on;
+static int chord_bar_lit = -2;
+static int lyrics_box_x, lyrics_box_y, lyrics_box_w, lyrics_box_h;
+
+static const lyrics_t *lyrics_shown(void) { return chord_lines_on ? &chord_lines : &lyrics_cur; }
 
 // Timed lines have room above the first and below the last, so either can be
 // brought to the middle; untimed ones read from the top.
 static void lyrics_pad(void) {
-	int around = lyrics_cur.synced ? lyrics_view_h / 2 - 20 : LYRICS_FADE_PX / 2;
+	int around = lyrics_shown()->synced ? lyrics_view_h / 2 - 20 : LYRICS_FADE_PX / 2;
 	lv_obj_set_style_pad_top(lyrics_view, around, 0);
-	lv_obj_set_style_pad_bottom(lyrics_view, lyrics_cur.synced ? around : LYRICS_FADE_PX, 0);
+	lv_obj_set_style_pad_bottom(lyrics_view, lyrics_shown()->synced ? around : LYRICS_FADE_PX, 0);
 }
 
 // An A8 mask the size of the column, opaque but for a ramp at the top and at
@@ -1488,12 +1542,372 @@ static void lyrics_note_show(const char *tag) {
 // The column's scroll position, for its step animation.
 static void lyrics_scroll_exec(void *obj, int32_t y) { lv_obj_scroll_to_y(obj, y, LV_ANIM_OFF); }
 
+// ---------------------------------------------------------------------------
+// The chords on the page
+// ---------------------------------------------------------------------------
+
+static chord_view_t chords_view(void) {
+	if (!chord_view_read) {
+		chord_view_read = true;
+		long v = config_get_int("player", "lyrics_chords", CHORD_VIEW_OFF);
+		chord_view = v == CHORD_VIEW_WITH || v == CHORD_VIEW_ONLY ? (chord_view_t)v : CHORD_VIEW_OFF;
+	}
+	return chord_view;
+}
+
+static void chord_mark_add(int line, int at, int32_t ms, const char *name) {
+	static int room;
+	if (!chord_marks) {
+		room = 0;
+	}
+	if (chord_mark_n == room) {
+		int more = room ? room * 2 : 256;
+		chord_mark_t *grown = more <= 16384 ? realloc(chord_marks, (size_t)more * sizeof(*grown)) : NULL;
+		if (!grown) {
+			return;
+		}
+		chord_marks = grown;
+		room = more;
+	}
+	chord_mark_t *m = &chord_marks[chord_mark_n++];
+	m->line = line;
+	m->at = at;
+	m->ms = ms;
+	snprintf(m->name, sizeof(m->name), "%s", name);
+	m->label = NULL;
+}
+
+// The chord being played at `ms`, as an index into the list, or -1.
+static int chord_at(int32_t ms) {
+	int found = -1;
+	for (int i = 0; i < chord_list_n && (int32_t)chord_list[i].ms <= ms; i++) {
+		found = i;
+	}
+	return found;
+}
+
+// The chords of the line sung from `from` to `to`: the one that sounds as it
+// begins, and every change until the next. A change just after a line begins, or
+// just before the next one does, is that line's own.
+static void chords_of_line(int line, int32_t from, int32_t to) {
+	int n = 0;
+	int i = chord_at(from + 300);
+	if (i < 0) {
+		i = 0;
+	}
+	for (; i < chord_list_n && n < CHORD_LINE_MARKS; i++) {
+		int32_t ms = (int32_t)chord_list[i].ms;
+		if (n > 0 && ms > to - 200) {
+			break;
+		}
+		if (ms > to) {
+			break;
+		}
+		if (chord_list[i].chord != CHORD_NONE) {
+			chord_mark_add(line, -1, ms, chords_name(chord_list[i].chord, chord_flats));
+			n++;
+		}
+	}
+}
+
+// Works out what the column shows, from the words, the chord sheet or the
+// chords heard, and the choice made.
+static void chords_compose(void) {
+	free(chord_lines.lines);
+	memset(&chord_lines, 0, sizeof(chord_lines));
+	chord_lines_on = false;
+	chord_mark_n = 0;
+	chord_lit = -1;
+	chord_bar_lit = -2;
+	chord_place_due = false;
+	chord_bar_on = false;
+	chord_list_n = 0;
+	chord_state = CHORDS_IDLE;
+
+	chord_view_t view = chords_view();
+	if (view == CHORD_VIEW_OFF || !lyrics_loaded) {
+		return;
+	}
+	if (lyrics_cur.mark_count == 0) {
+		chord_state = chords_get(lyrics_path, chord_list, CHORDS_MAX, &chord_list_n);
+		chord_flats = chords_in_flats(chord_list, chord_list_n);
+	}
+	int words = lyrics_cur.count;
+	bool only = view == CHORD_VIEW_ONLY || words == 0;
+
+	if (lyrics_cur.mark_count == 0 && chord_list_n == 0) {
+		chord_lines_on = only; // nothing yet, or nothing at all: the note says which
+		return;
+	}
+	if (lyrics_cur.mark_count == 0 && !only && !lyrics_cur.synced) {
+		chord_bar_on = true;
+		return;
+	}
+
+	int room = (lyrics_cur.mark_count > 0 || !only ? words : chord_list_n / 4) + 2;
+	chord_lines.lines = calloc((size_t)room, sizeof(*chord_lines.lines));
+	if (!chord_lines.lines) {
+		return;
+	}
+	chord_lines_on = true;
+
+	if (lyrics_cur.mark_count > 0) {
+		chord_lines.synced = lyrics_cur.synced;
+		int m = 0;
+		for (int i = 0; i < words; i++) {
+			while (m < lyrics_cur.mark_count && lyrics_cur.marks[m].line < i) {
+				m++;
+			}
+			bool has = m < lyrics_cur.mark_count && lyrics_cur.marks[m].line == i;
+			if (only && !has) {
+				continue;
+			}
+			int line = chord_lines.count++;
+			chord_lines.lines[line].ms = lyrics_cur.lines[i].ms;
+			chord_lines.lines[line].text = only ? "" : lyrics_cur.lines[i].text;
+			bool bare = !chord_lines.lines[line].text[strspn(chord_lines.lines[line].text, " ")];
+			for (; m < lyrics_cur.mark_count && lyrics_cur.marks[m].line == i; m++) {
+				chord_mark_add(line, bare ? -1 : lyrics_cur.marks[m].at, -1, lyrics_cur.marks[m].name);
+			}
+		}
+		return;
+	}
+
+	chord_lines.synced = true;
+	if (only) {
+		int in_line = 0;
+		for (int i = 0; i < chord_list_n; i++) {
+			if (chord_list[i].chord == CHORD_NONE) {
+				continue;
+			}
+			if (in_line == 0) {
+				if (chord_lines.count == room) {
+					break;
+				}
+				chord_lines.lines[chord_lines.count].ms = (int32_t)chord_list[i].ms;
+				chord_lines.lines[chord_lines.count++].text = "";
+			}
+			chord_mark_add(chord_lines.count - 1, -1, (int32_t)chord_list[i].ms,
+						   chords_name(chord_list[i].chord, chord_flats));
+			in_line = (in_line + 1) % 4;
+		}
+		return;
+	}
+	int32_t first = lyrics_cur.lines[0].ms;
+	if (first > 2500) {
+		int before = chord_mark_n;
+		chords_of_line(0, 0, first);
+		if (chord_mark_n > before) {
+			chord_lines.lines[0].ms = 0;
+			chord_lines.lines[0].text = "";
+			chord_lines.count = 1;
+		}
+	}
+	for (int i = 0; i < words; i++) {
+		int line = chord_lines.count++;
+		chord_lines.lines[line] = lyrics_cur.lines[i];
+		int32_t to = i + 1 < words ? lyrics_cur.lines[i + 1].ms : INT32_MAX;
+		if (to > lyrics_cur.lines[i].ms) {
+			chords_of_line(line, lyrics_cur.lines[i].ms, to);
+		}
+	}
+}
+
+static const lv_font_t *chord_font(void) { return chords_view() == CHORD_VIEW_ONLY ? &font_ui_28 : &font_ui_24; }
+
+static void chord_paint(int index, bool lit) {
+	if (index < 0 || index >= chord_mark_n || !chord_marks[index].label) {
+		return;
+	}
+	lv_obj_t *label = chord_marks[index].label;
+	lv_color_t accent = lyrics_accent();
+	if (lit) {
+		lv_obj_set_style_bg_color(label, accent, 0);
+		lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
+		lv_obj_set_style_text_color(label, lv_color_luminance(accent) > 140 ? lv_color_black() : lv_color_white(), 0);
+		lv_obj_set_style_text_opa(label, LV_OPA_COVER, 0);
+	} else {
+		lv_obj_set_style_bg_opa(label, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_text_color(label, accent, 0);
+		lv_obj_remove_local_style_prop(label, LV_STYLE_TEXT_OPA, 0); // the line's
+	}
+}
+
+static void chords_repaint(void) {
+	for (int i = 0; i < chord_mark_n; i++) {
+		chord_paint(i, i == chord_lit);
+	}
+	if (chord_bar) {
+		lv_obj_set_style_text_color(chord_bar, lyrics_accent(), 0);
+	}
+}
+
+// The labels of one line's chords, marks[from..to), over `line`. Those in a row
+// are placed at once, in the middle and in as many rows as they need; those over
+// a syllable wait for the words to be laid out (chords_place()).
+static void chords_build_line(lv_obj_t *line, bool bare, int from, int to) {
+	const lv_font_t *font = chord_font();
+	int width[CHORD_LINE_MARKS * 2];
+	int n = 0;
+	for (int i = from; i < to && n < (int)(sizeof(width) / sizeof(width[0])); i++, n++) {
+		lv_point_t size;
+		lv_text_get_size(&size, chord_marks[i].name, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+		width[n] = size.x + 2 * CHORD_PAD;
+		lv_obj_t *label = lv_label_create(line);
+		lv_label_set_text(label, chord_marks[i].name);
+		lv_obj_set_ignore_layout(label, true);
+		lv_obj_set_style_text_font(label, font, 0);
+		lv_obj_set_style_pad_hor(label, CHORD_PAD, 0);
+		lv_obj_set_style_radius(label, 8, 0);
+		lv_obj_set_size(label, width[n], lv_font_get_line_height(font));
+		lv_obj_set_clickable(label, false);
+		lv_obj_set_event_bubble(label, true);
+		chord_marks[i].label = label;
+		chord_paint(i, false);
+	}
+	if (n == 0) {
+		return;
+	}
+	if (chord_marks[from].at >= 0) {
+		lv_obj_set_style_pad_top(line, CHORD_ROW_H, 0);
+		lv_obj_set_style_text_line_space(line, CHORD_ROW_H, 0);
+		chord_place_due = true;
+		return;
+	}
+
+	int row_h = lv_font_get_line_height(font) + 6;
+	int rows = 0;
+	for (int i = 0; i < n;) {
+		int j = i, across = 0;
+		while (j < n && (j == i || across + CHORD_GAP + width[j] <= lyrics_col_w)) {
+			across += (j > i ? CHORD_GAP : 0) + width[j];
+			j++;
+		}
+		int x = (lyrics_col_w - across) / 2;
+		for (; i < j; i++) {
+			lv_obj_set_pos(chord_marks[from + i].label, x, rows * row_h);
+			x += width[i] + CHORD_GAP;
+		}
+		rows++;
+	}
+	// The words, or the one empty line of a line without any, come under them.
+	int over = rows * row_h;
+	int own = bare ? lv_font_get_line_height(&font_ui_26) : 0;
+	int pad = over > own ? over - own : 0;
+	lv_obj_set_style_pad_top(line, pad, 0);
+	for (int i = from; i < from + n; i++) {
+		lv_obj_set_y(chord_marks[i].label, lv_obj_get_style_y(chord_marks[i].label, 0) - pad);
+	}
+}
+
+// Puts the chords of a chord sheet over their syllables. Needs the words laid
+// out, which a hidden page is not.
+static void chords_place(void) {
+	if (!chord_place_due || !lyrics_view || !lyrics_pane || lv_obj_is_hidden(lyrics_pane)) {
+		return;
+	}
+	chord_place_due = false;
+	lv_obj_update_layout(lyrics_view);
+	int line = -1, right = 0, row = -1;
+	for (int i = 0; i < chord_mark_n; i++) {
+		chord_mark_t *m = &chord_marks[i];
+		if (!m->label || m->at < 0) {
+			continue;
+		}
+		lv_point_t at;
+		lv_label_get_letter_pos(lv_obj_get_parent(m->label), (uint32_t)m->at, &at);
+		int x = at.x - CHORD_PAD;
+		if (m->line == line && at.y == row && x < right) {
+			x = right; // two chords on one syllable stand side by side
+		}
+		int w = lv_obj_get_style_width(m->label, 0);
+		if (x + w > lyrics_col_w) {
+			x = lyrics_col_w - w;
+		}
+		lv_obj_set_pos(m->label, x < 0 ? 0 : x, at.y - CHORD_ROW_H);
+		line = m->line;
+		row = at.y;
+		right = x + w;
+	}
+}
+
+// The bar over words without times takes its height from the column.
+static void chords_bar_fit(void) {
+	if (!chord_bar || lyrics_box_h <= 0) {
+		return;
+	}
+	int bar = chord_bar_on ? CHORD_BAR_H : 0;
+	lv_obj_set_hidden(chord_bar, !chord_bar_on);
+	if (lyrics_view_h == lyrics_box_h - bar) {
+		return;
+	}
+	lv_obj_set_pos(lyrics_view, lyrics_box_x, lyrics_box_y + bar);
+	lv_obj_set_size(lyrics_view, lyrics_box_w, lyrics_box_h - bar);
+	lyrics_view_h = lyrics_box_h - bar;
+	lyrics_mask_build(lyrics_box_w, lyrics_view_h);
+}
+
+// The chord being played, lit where it stands, and in the bar with the next few.
+static void chords_follow(int32_t ms) {
+	if (chord_bar_on) {
+		int i = chord_at(ms);
+		if (i != chord_bar_lit) {
+			chord_bar_lit = i;
+			char text[96];
+			size_t n = 0;
+			int shown = 0;
+			text[0] = '\0';
+			for (int k = i < 0 ? 0 : i; k < chord_list_n && shown < 4; k++) {
+				const char *name = chords_name(chord_list[k].chord, chord_flats);
+				if (!name[0]) {
+					continue;
+				}
+				int put = snprintf(text + n, sizeof(text) - n, "%s%s", shown ? "   " : "", name);
+				if (put < 0 || (size_t)put >= sizeof(text) - n) {
+					break;
+				}
+				n += (size_t)put;
+				shown++;
+			}
+			lv_label_set_text(chord_bar, text);
+		}
+		return;
+	}
+	if (chord_list_n == 0) {
+		return;
+	}
+	int lit = -1;
+	for (int i = 0; i < chord_mark_n; i++) {
+		// The chord a line begins with stands there with its own time, which is
+		// before the line's: it is that one only once the line is sung.
+		int32_t from = chord_marks[i].ms;
+		int32_t line = chord_lines.lines[chord_marks[i].line].ms;
+		if ((from > line ? from : line) <= ms) {
+			lit = i;
+		} else if (line > ms) {
+			break;
+		}
+	}
+	// Nothing while nothing is played.
+	int now = chord_at(ms);
+	if (now < 0 || chord_list[now].chord == CHORD_NONE) {
+		lit = -1;
+	}
+	if (lit != chord_lit) {
+		chord_paint(chord_lit, false);
+		chord_lit = lit;
+		chord_paint(lit, true);
+	}
+}
+
 // The column's lines, one label each, from lyrics_cur.
 static void lyrics_fill(void) {
 	if (!lyrics_view) {
 		return;
 	}
 	lv_obj_clean(lyrics_view);
+	chords_compose();
+	chords_bar_fit();
 	lyrics_pad();
 	lyrics_lit = -1;
 	lyrics_user_until = 0;
@@ -1505,30 +1919,48 @@ static void lyrics_fill(void) {
 		lyrics_note_show(NULL); // still being read
 		return;
 	}
-	if (lyrics_cur.count == 0) {
+	if (chord_lines_on && chord_lines.count == 0) {
+		lyrics_note_show(bt_song()						  ? "chords_no_bt"
+						 : chord_state == CHORDS_DONE	  ? "chords_none"
+						 : chord_state == CHORDS_CANNOT ? "chords_cannot"
+														: "chords_searching");
+		return;
+	}
+	const lyrics_t *shown = lyrics_shown();
+	if (shown->count == 0) {
 		lyrics_note_show(lyrics_auto_path[0] && strcmp(lyrics_auto_path, lyrics_path) == 0 ? "lyrics_searching"
 																						   : "lyrics_none");
 		return;
 	}
 	lyrics_note_show(NULL);
 
-	for (int i = 0; i < lyrics_cur.count; i++) {
+	int mark = 0;
+	for (int i = 0; i < shown->count; i++) {
 		lv_obj_t *line = lv_label_create(lyrics_view);
-		lv_label_set_text(line, lyrics_cur.lines[i].text[0] ? lyrics_cur.lines[i].text : " ");
+		lv_label_set_text(line, shown->lines[i].text[0] ? shown->lines[i].text : " ");
 		lv_label_set_long_mode(line, LV_LABEL_LONG_WRAP);
 		lv_obj_set_width(line, lv_pct(100));
 		lv_obj_set_style_text_align(line, LV_TEXT_ALIGN_CENTER, 0);
 		lv_obj_set_style_text_font(line, &font_ui_26, 0);
-		lv_obj_set_style_text_opa(line, lyrics_cur.synced ? LYRICS_DIM_OPA : LV_OPA_COVER, 0);
+		lv_obj_set_style_text_opa(line, shown->synced ? LYRICS_DIM_OPA : LV_OPA_COVER, 0);
 		lv_obj_set_event_bubble(line, true);
 		lv_obj_set_clickable(line, false);
+		int from = mark;
+		while (chord_lines_on && mark < chord_mark_n && chord_marks[mark].line == i) {
+			mark++;
+		}
+		if (mark > from) {
+			chords_build_line(line, !shown->lines[i].text[0], from, mark);
+		}
 	}
+	chords_place();
 }
 
 typedef struct {
 	unsigned generation;
 	char path[1024];
 	char title[256];
+	bool chords; // a chord sheet first
 	lyrics_t lyrics;
 	bool found;
 } lyrics_job_t;
@@ -1559,7 +1991,8 @@ static void lyrics_arrived(void *user) {
 
 static void *lyrics_worker(void *arg) {
 	lyrics_job_t *job = arg;
-	job->found = lyrics_load(job->path, job->title, &job->lyrics);
+	job->found = (job->chords && lyrics_load_chords(job->path, job->title, &job->lyrics)) ||
+				 lyrics_load(job->path, job->title, &job->lyrics);
 	if (!gui_post(lyrics_arrived, job)) {
 		lyrics_free(&job->lyrics);
 		free(job);
@@ -1604,6 +2037,7 @@ static void lyrics_request(const device_state_t *state) {
 		return;
 	}
 	job->generation = lyrics_generation;
+	job->chords = chords_view() != CHORD_VIEW_OFF;
 	snprintf(job->path, sizeof(job->path), "%s", state->current_file);
 	snprintf(job->title, sizeof(job->title), "%s", state->metadata.title);
 	pthread_t thread;
@@ -1656,7 +2090,10 @@ static void lyrics_paint_line(int index, bool lit) {
 	lv_obj_set_style_text_opa(label, lit ? LV_OPA_COVER : LYRICS_DIM_OPA, 0);
 }
 
-static void lyrics_repaint_lit(void) { lyrics_paint_line(lyrics_lit, true); }
+static void lyrics_repaint_lit(void) {
+	lyrics_paint_line(lyrics_lit, true);
+	chords_repaint();
+}
 
 // The line being sung, lit and held in the middle of the column. Once a
 // finger has scrolled the words, the column comes back to it a few seconds
@@ -1667,10 +2104,15 @@ static bool lyrics_playing(void) {
 }
 
 static void lyrics_follow(double seconds) {
-	if (!lyrics_on_screen() || !lyrics_view || !lyrics_cur.synced || lyrics_cur.count == 0) {
+	if (!lyrics_on_screen() || !lyrics_view) {
 		return;
 	}
 	int32_t ms = (int32_t)(seconds * 1000.0);
+	const lyrics_t *shown = lyrics_shown();
+	if (!shown->synced || shown->count == 0) {
+		chords_follow(ms);
+		return;
+	}
 	if (lyrics_tap_ms >= 0) {
 		// Until the player reports a position near the tapped line, the one
 		// it reports is from before the jump: following it would send the
@@ -1680,7 +2122,8 @@ static void lyrics_follow(double seconds) {
 		}
 		lyrics_tap_ms = -1;
 	}
-	int line = lyrics_line_at(&lyrics_cur, ms);
+	chords_follow(ms);
+	int line = lyrics_line_at(shown, ms);
 	if (line != lyrics_lit) {
 		lyrics_paint_line(lyrics_lit, false);
 		lyrics_lit = line;
@@ -1788,6 +2231,8 @@ static void lyrics_shift(lv_obj_t *obj, int32_t x) {
 #define LYRICS_FIND_BTN 56
 static lv_obj_t *lyrics_find_btn;
 static lv_obj_t *lyrics_find_icon;
+static lv_obj_t *chords_btn;
+static lv_obj_t *chords_icon;
 
 static void lyrics_find_sync(bool full) {
 	if (!lyrics_find_btn) {
@@ -1796,6 +2241,7 @@ static void lyrics_find_sync(bool full) {
 	bool show = full && lyrics_now;
 	if (!show) {
 		lv_obj_set_hidden(lyrics_find_btn, true);
+		lv_obj_set_hidden(chords_btn, true);
 		return;
 	}
 	int width = layout_studio_now ? studio_box_w : cover_box_w;
@@ -1809,6 +2255,17 @@ static void lyrics_find_sync(bool full) {
 	lv_obj_set_style_image_recolor(lyrics_find_icon, lyrics_backdrop() ? over_ink() : theme()->text_primary, 0);
 	lv_obj_set_hidden(lyrics_find_btn, false);
 	lv_obj_move_foreground(lyrics_find_btn);
+
+	// The chords' own, left of it, in the accent while they are on.
+	lv_obj_set_pos(chords_btn, width - STUDIO_MARGIN - beside - 2 * LYRICS_FIND_BTN - 8,
+				   back_btn_centre_y() - LYRICS_FIND_BTN / 2);
+	lv_obj_set_style_image_recolor(chords_icon,
+								   chords_view() != CHORD_VIEW_OFF ? lyrics_accent()
+								   : lyrics_backdrop()			   ? over_ink()
+																   : theme()->text_primary,
+								   0);
+	lv_obj_set_hidden(chords_btn, false);
+	lv_obj_move_foreground(chords_btn);
 }
 
 // Everything the swipe moves, at `progress` of the way from the sleeve (0)
@@ -1838,6 +2295,7 @@ static void lyrics_progress_apply(int32_t progress) {
 		lv_obj_set_hidden(lyrics_pane, true);
 	} else if (lv_obj_is_hidden(lyrics_pane)) {
 		lv_obj_set_hidden(lyrics_pane, false);
+		chords_place();
 		lv_obj_move_foreground(lyrics_pane);
 	}
 	lyrics_screen_hold_update();
@@ -1923,11 +2381,22 @@ static void lyrics_layout(void) {
 
 	lv_obj_set_y(lyrics_pane, pane_y);
 	lv_obj_set_size(lyrics_pane, w, h + view_y);
-	lv_obj_set_pos(lyrics_view, view_x, view_y);
-	lv_obj_set_size(lyrics_view, view_w, h);
-	lyrics_view_h = h;
+	lyrics_box_x = view_x;
+	lyrics_box_y = view_y;
+	lyrics_box_w = view_w;
+	lyrics_box_h = h;
+	int bar = chord_bar_on ? CHORD_BAR_H : 0;
+	lv_obj_set_pos(lyrics_view, view_x, view_y + bar);
+	lv_obj_set_size(lyrics_view, view_w, h - bar);
+	lyrics_view_h = h - bar;
 	lyrics_pad();
-	lyrics_mask_build(view_w, h);
+	lyrics_mask_build(view_w, h - bar);
+	lv_obj_set_pos(chord_bar, view_x, view_y);
+	lv_obj_set_width(chord_bar, view_w);
+	if (lyrics_col_w != view_w - 16) {
+		lyrics_col_w = view_w - 16;
+		lyrics_fill(); // the chords are placed by the width
+	}
 	lv_obj_set_size(lyrics_note, view_w, LV_SIZE_CONTENT);
 	lv_obj_set_pos(lyrics_note, view_x, view_y + h / 2 - 20);
 
@@ -2525,7 +2994,7 @@ static void lyrics_drag_cb(lv_event_t *e) {
 // A tap on a timed line plays from where it is sung.
 static void lyrics_tap_cb(lv_event_t *e) {
 	(void)e;
-	if (lyrics_swiped || !lyrics_cur.synced || !lyrics_view || bt_song()) { // a phone cannot be sent to a line
+	if (lyrics_swiped || !lyrics_shown()->synced || !lyrics_view || bt_song()) { // a phone cannot be sent to a line
 		return;
 	}
 	lv_indev_t *indev = lv_indev_active();
@@ -2535,12 +3004,12 @@ static void lyrics_tap_cb(lv_event_t *e) {
 	lv_point_t p;
 	lv_indev_get_point(indev, &p);
 	uint32_t count = lv_obj_get_child_count(lyrics_view);
-	for (uint32_t i = 0; i < count && i < (uint32_t)lyrics_cur.count; i++) {
+	for (uint32_t i = 0; i < count && i < (uint32_t)lyrics_shown()->count; i++) {
 		lv_area_t area;
 		lv_obj_get_coords(lv_obj_get_child(lyrics_view, i), &area);
 		// The gap between two lines belongs to the one above it.
 		if (p.y >= area.y1 && p.y <= area.y2 + LYRICS_LINE_GAP) {
-			int32_t ms = lyrics_cur.lines[i].ms;
+			int32_t ms = lyrics_shown()->lines[i].ms;
 			if (ms < 0) {
 				return;
 			}
@@ -2554,6 +3023,92 @@ static void lyrics_tap_cb(lv_event_t *e) {
 			return;
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// The chords, chosen and asked for
+// ---------------------------------------------------------------------------
+
+// Fills the column again where it is, for chords that have just been found.
+static void chords_refill(void) {
+	int32_t y = lv_obj_get_scroll_y(lyrics_view);
+	uint32_t hold = lyrics_user_until;
+	lyrics_fill();
+	if (lyrics_on_screen()) {
+		lv_obj_update_layout(lyrics_view);
+		lv_obj_scroll_to_y(lyrics_view, y, LV_ANIM_OFF);
+	}
+	lyrics_user_until = hold;
+}
+
+// Twice a second with the rest of the page. The chords are listened for once
+// the page is up with them on, and then for as long as that file plays, page or
+// no page: stopped half way it would all be to do again.
+static void chords_poll(const device_state_t *state) {
+	bool could = chords_view() != CHORD_VIEW_OFF && lyrics_loaded && lyrics_cur.mark_count == 0 && !bt_song() &&
+				 playing_local_file(state) && strcmp(state->current_file, lyrics_path) == 0;
+	bool page = sheet_open && lyrics_now && power_screen_is_on();
+	bool want = could && (page || strcmp(chord_asked, lyrics_path) == 0);
+	const char *path = want ? lyrics_path : "";
+	if (strcmp(chord_asked, path) != 0) {
+		snprintf(chord_asked, sizeof(chord_asked), "%s", path);
+		chords_want(path);
+	}
+	unsigned seen = chords_serial();
+	if (seen == chord_seen) {
+		return;
+	}
+	chord_seen = seen;
+	if (!could) {
+		return;
+	}
+	chords_state_t before = chord_state;
+	chords_refill();
+	// Over words, or beside them, nothing else says that there are none.
+	if (page && before != chord_state && !chord_lines_on && chord_list_n == 0) {
+		if (chord_state == CHORDS_DONE) {
+			toast_plain("chords_none");
+		} else if (chord_state == CHORDS_CANNOT) {
+			toast_plain("chords_cannot");
+		}
+	}
+}
+
+static void chords_pick_cb(void *user) {
+	chord_view_t picked = (chord_view_t)(intptr_t)user;
+	if (picked == chords_view()) {
+		return;
+	}
+	bool was_off = chord_view == CHORD_VIEW_OFF;
+	chord_view = picked;
+	config_set_int("player", "lyrics_chords", (long)picked);
+	config_save();
+
+	device_state_t state;
+	now_state_get(&state);
+	if (was_off || picked == CHORD_VIEW_OFF) {
+		// A chord sheet beside the file takes the place of the words, and gives
+		// it back.
+		lyrics_path[0] = '\0';
+		lyrics_request(&state);
+	} else {
+		lyrics_fill();
+	}
+	lyrics_find_sync(lyrics_progress == LYRICS_FULL);
+	lyrics_follow(state.progress_current_secs);
+}
+
+static void chords_btn_cb(lv_event_t *e) {
+	if (player_sheet_drag_active()) {
+		return;
+	}
+	chord_view_t view = chords_view();
+	popover_item_t items[3] = {
+		{"chords_off", chords_pick_cb, (void *)(intptr_t)CHORD_VIEW_OFF, view == CHORD_VIEW_OFF},
+		{"chords_with", chords_pick_cb, (void *)(intptr_t)CHORD_VIEW_WITH, view == CHORD_VIEW_WITH},
+		{"chords_only", chords_pick_cb, (void *)(intptr_t)CHORD_VIEW_ONLY, view == CHORD_VIEW_ONLY},
+	};
+	popover_show(lv_event_get_current_target(e), items, 3);
 }
 
 static void lyrics_build(void) {
@@ -2581,6 +3136,15 @@ static void lyrics_build(void) {
 	lv_obj_add_event_cb(lyrics_view, lyrics_drag_cb, LV_EVENT_RELEASED, (void *)(uintptr_t) false);
 	lv_obj_add_event_cb(lyrics_view, lyrics_drag_cb, LV_EVENT_PRESS_LOST, (void *)(uintptr_t) false);
 
+	chord_bar = lv_label_create(lyrics_pane);
+	lv_obj_set_ignore_layout(chord_bar, true);
+	lv_label_set_long_mode(chord_bar, LV_LABEL_LONG_CLIP);
+	lv_obj_set_height(chord_bar, lv_font_get_line_height(&font_ui_28));
+	lv_obj_set_style_text_align(chord_bar, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_text_font(chord_bar, &font_ui_28, 0);
+	lv_label_set_text(chord_bar, "");
+	lv_obj_set_hidden(chord_bar, true);
+
 	lyrics_note = lv_label_create(lyrics_pane);
 	lv_obj_set_ignore_layout(lyrics_note, true);
 	lv_label_set_long_mode(lyrics_note, LV_LABEL_LONG_WRAP);
@@ -2603,6 +3167,21 @@ static void lyrics_build(void) {
 	lv_obj_add_style(lyrics_find_icon, &theme_style_icon, 0);
 	lv_obj_set_style_image_recolor_opa(lyrics_find_icon, LV_OPA_COVER, 0);
 	lv_obj_center(lyrics_find_icon);
+
+	chords_btn = lv_btn_create(player_screen);
+	lv_obj_set_ignore_layout(chords_btn, true);
+	lv_obj_set_size(chords_btn, LYRICS_FIND_BTN, LYRICS_FIND_BTN);
+	lv_obj_set_style_bg_opa(chords_btn, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_width(chords_btn, 0, 0);
+	lv_obj_set_style_border_width(chords_btn, 0, 0);
+	lv_obj_set_ext_click_area(chords_btn, 4);
+	lv_obj_add_event_cb(chords_btn, chords_btn_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_set_hidden(chords_btn, true);
+	chords_icon = lv_image_create(chords_btn);
+	lv_image_set_src(chords_icon, &icon_chords);
+	lv_obj_add_style(chords_icon, &theme_style_icon, 0);
+	lv_obj_set_style_image_recolor_opa(chords_icon, LV_OPA_COVER, 0);
+	lv_obj_center(chords_icon);
 
 	// Upwards from the middle of the page: Cover Flow.
 	coverflow_attach_pull(cover_panel, coverflow_may_open);
@@ -3405,7 +3984,7 @@ static void player_refresh_theme(void) {
 
 	if (lyrics_pane) {
 		lyrics_look(lyrics_look_on); // the words in the new theme's colours
-		if (lyrics_cur.synced) {
+		if (lyrics_shown()->synced) {
 			uint32_t lines = lv_obj_get_child_count(lyrics_view);
 			for (uint32_t i = 0; i < lines; i++) {
 				if ((int)i != lyrics_lit) {
@@ -4134,6 +4713,7 @@ static void update_progress(void) {
 		device_state_read_ahead(state.progress_current_secs, state.progress_total_secs);
 	}
 	lyrics_request(&state);
+	chords_poll(&state);
 	lyrics_follow(state.progress_current_secs);
 	apply_playback_status(state.status);
 	// Asked every poll rather than only on a track change: the answer comes

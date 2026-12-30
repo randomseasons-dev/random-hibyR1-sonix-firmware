@@ -7,6 +7,11 @@
 
 extern lv_obj_t *ebookreader_screen;
 
+// How the text is set and how a book behaves, as pages of their own: the same
+// rows the menu over a book has.
+extern lv_obj_t *ebooktext_screen;
+extern lv_obj_t *ebooklook_screen;
+
 void ebookreader_init(gui_config_t *cfg);
 
 // Opens `path` and shows it at wherever it was left off. The book stays open

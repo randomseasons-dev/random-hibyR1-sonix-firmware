@@ -389,6 +389,275 @@ static bool parse(char *text, lyrics_t *out) {
 
 // ---------------------------------------------------------------------------
 
+// Chords (R1 fork 1.5.10)
+// ---------------------------------------------------------------------------
+
+#define MARKS_MAX 6000
+
+// "Am", "F#m7", "Bb/D", "Gsus4", "C(add9)"; not "Chorus" and not "Bridge".
+static bool is_chord(const char *s, size_t n) {
+	if (n == 0 || n >= sizeof(((lyrics_mark_t *)0)->name)) {
+		return false;
+	}
+	size_t i = 0;
+	if (s[0] < 'A' || s[0] > 'G') {
+		return false;
+	}
+	i++;
+	if (i < n && (s[i] == '#' || s[i] == 'b')) {
+		i++;
+	}
+	while (i < n) {
+		static const char *const PARTS[] = {"maj", "min", "dim", "aug", "sus", "add", "m", "M"};
+		if (s[i] == '/' && i + 1 < n && s[i + 1] >= 'A' && s[i + 1] <= 'G') {
+			i += 2;
+			if (i < n && (s[i] == '#' || s[i] == 'b')) {
+				i++;
+			}
+			continue;
+		}
+		if (isdigit((unsigned char)s[i]) || strchr("()+-#b", s[i])) {
+			i++;
+			continue;
+		}
+		size_t took = 0;
+		for (size_t p = 0; p < sizeof(PARTS) / sizeof(PARTS[0]) && !took; p++) {
+			size_t len = strlen(PARTS[p]);
+			if (n - i >= len && memcmp(s + i, PARTS[p], len) == 0) {
+				took = len;
+			}
+		}
+		if (!took) {
+			return false;
+		}
+		i += took;
+	}
+	return true;
+}
+
+static void add_mark(lyrics_t *out, int *cap, const lyrics_mark_t *mark) {
+	if (out->mark_count >= MARKS_MAX) {
+		return;
+	}
+	if (out->mark_count == *cap) {
+		int grown = *cap ? *cap * 2 : 128;
+		lyrics_mark_t *more = realloc(out->marks, (size_t)grown * sizeof(*more));
+		if (!more) {
+			return;
+		}
+		out->marks = more;
+		*cap = grown;
+	}
+	out->marks[out->mark_count++] = *mark;
+}
+
+// Takes the "[Am]"s out of every line, in place.
+static void take_marks(lyrics_t *out) {
+	int cap = 0;
+	for (int i = 0; i < out->count; i++) {
+		// A line that is sung again points at the same words, which have had
+		// theirs taken out: it gets the same ones.
+		int twin = -1;
+		for (int k = 0; k < i && out->synced && twin < 0; k++) {
+			twin = out->lines[k].text == out->lines[i].text ? k : -1;
+		}
+		if (twin >= 0) {
+			int had = out->mark_count;
+			for (int m = 0; m < had; m++) {
+				if (out->marks[m].line == twin) {
+					lyrics_mark_t mark = out->marks[m];
+					mark.line = i;
+					add_mark(out, &cap, &mark);
+				}
+			}
+			continue;
+		}
+		if (!strchr(out->lines[i].text, '[')) {
+			continue;
+		}
+		char *w = (char *)out->lines[i].text;
+		const char *r = w;
+		int at = 0;
+		while (*r) {
+			const char *end = *r == '[' ? strchr(r, ']') : NULL;
+			size_t n = end ? (size_t)(end - r - 1) : 0;
+			if (end && is_chord(r + 1, n)) {
+				lyrics_mark_t mark = {.line = i, .at = at};
+				memcpy(mark.name, r + 1, n);
+				add_mark(out, &cap, &mark);
+				r = end + 1;
+				continue;
+			}
+			if (((unsigned char)*r & 0xC0) != 0x80) {
+				at++;
+			}
+			*w++ = *r++;
+		}
+		*w = '\0';
+	}
+}
+
+// A line with nothing on it but chords, bar lines and dashes.
+static bool chords_only(const char *line, size_t n) {
+	int chords = 0;
+	for (size_t i = 0; i < n;) {
+		if (line[i] == ' ' || line[i] == '\t' || line[i] == '\r') {
+			i++;
+			continue;
+		}
+		size_t j = i;
+		while (j < n && line[j] != ' ' && line[j] != '\t' && line[j] != '\r') {
+			j++;
+		}
+		if (is_chord(line + i, j - i)) {
+			chords++;
+		} else if (!(j - i == 1 && strchr("|-", line[i])) && !(j - i == 2 && memcmp(line + i, "||", 2) == 0)) {
+			return false;
+		}
+		i = j;
+	}
+	return chords > 0;
+}
+
+typedef struct {
+	char *text;
+	size_t len, cap;
+	bool failed;
+} sheet_t;
+
+static void sheet_put(sheet_t *s, const char *text, size_t n) {
+	if (s->len + n + 1 > s->cap) {
+		size_t cap = (s->cap ? s->cap * 2 : 4096) + n;
+		char *more = realloc(s->text, cap);
+		if (!more) {
+			s->failed = true;
+			return;
+		}
+		s->text = more;
+		s->cap = cap;
+	}
+	memcpy(s->text + s->len, text, n);
+	s->len += n;
+	s->text[s->len] = '\0';
+}
+
+// The chords of `over` put into `words` where they stood above it, both as wide
+// as they are typed. Without words, the chords alone.
+static void sheet_merge(sheet_t *s, const char *over, size_t over_n, const char *words, size_t words_n) {
+	size_t w = 0, col = 0;
+	for (size_t i = 0; i < over_n;) {
+		size_t j = i;
+		while (j < over_n && !strchr(" \t\r", over[j])) {
+			j++;
+		}
+		if (j == i) {
+			i++;
+			continue;
+		}
+		if (is_chord(over + i, j - i)) {
+			size_t from = w;
+			while (w < words_n && col < i) {
+				w++;
+				while (w < words_n && ((unsigned char)words[w] & 0xC0) == 0x80) {
+					w++;
+				}
+				col++;
+			}
+			sheet_put(s, words + from, w - from);
+			sheet_put(s, "[", 1);
+			sheet_put(s, over + i, j - i);
+			sheet_put(s, "]", 1);
+		}
+		i = j;
+	}
+	sheet_put(s, words + w, words_n - w);
+	sheet_put(s, "\n", 1);
+}
+
+// A chord sheet as lines of words with "[Am]" in them, which is what parse()
+// and take_marks() read.
+static char *sheet_to_lines(const char *text) {
+	sheet_t s = {0};
+	const char *over = NULL;
+	size_t over_n = 0;
+	for (const char *p = text; *p && !s.failed;) {
+		const char *nl = strchr(p, '\n');
+		size_t n = nl ? (size_t)(nl - p) : strlen(p);
+		const char *line = p;
+		p = nl ? nl + 1 : p + n;
+		while (n > 0 && line[n - 1] == '\r') {
+			n--;
+		}
+		if (n > 0 && line[0] == '#') {
+			continue; // a remark for whoever edits the file
+		}
+		if (n > 1 && line[0] == '{') {
+			// {comment: Chorus} is shown; the rest is about the page.
+			const char *colon = memchr(line, ':', n);
+			const char *end = memchr(line, '}', n);
+			size_t name = colon ? (size_t)(colon - line - 1) : 0;
+			if (colon && end && end > colon &&
+				((name == 1 && line[1] == 'c') || (name == 7 && memcmp(line + 1, "comment", 7) == 0))) {
+				sheet_put(&s, colon + 1, (size_t)(end - colon - 1));
+				sheet_put(&s, "\n", 1);
+			}
+			continue;
+		}
+		bool only = chords_only(line, n);
+		if (over) {
+			sheet_merge(&s, over, over_n, only ? "" : line, only ? 0 : n);
+			over = NULL;
+			if (!only) {
+				continue;
+			}
+		}
+		if (only) {
+			over = line;
+			over_n = n;
+			continue;
+		}
+		sheet_put(&s, line, n);
+		sheet_put(&s, "\n", 1);
+	}
+	if (over) {
+		sheet_merge(&s, over, over_n, "", 0);
+	}
+	if (s.failed) {
+		free(s.text);
+		return NULL;
+	}
+	return s.text;
+}
+
+bool lyrics_load_chords(const char *path, const char *title, lyrics_t *out) {
+	static const char *const EXT[] = {"cho", "chordpro", "chopro", "crd"};
+	memset(out, 0, sizeof(*out));
+	if (!path || !path[0]) {
+		return false;
+	}
+	char *text = NULL;
+	for (size_t i = 0; i < sizeof(EXT) / sizeof(EXT[0]) && !text; i++) {
+		text = read_by_names(path, title, EXT[i]);
+	}
+	if (!text) {
+		return false;
+	}
+	out->arena = sheet_to_lines(text);
+	free(text);
+	if (!out->arena || !parse(out->arena, out)) {
+		lyrics_free(out);
+		return false;
+	}
+	take_marks(out);
+	if (out->mark_count == 0) {
+		lyrics_free(out);
+		return false;
+	}
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+
 bool lyrics_load(const char *path, const char *title, lyrics_t *out) {
 	memset(out, 0, sizeof(*out));
 	if (!path || !path[0]) {
@@ -417,6 +686,7 @@ bool lyrics_load(const char *path, const char *title, lyrics_t *out) {
 		lyrics_free(out);
 		return false;
 	}
+	take_marks(out);
 	return true;
 }
 
@@ -426,6 +696,7 @@ void lyrics_free(lyrics_t *lyrics) {
 	}
 	free(lyrics->lines);
 	free(lyrics->arena);
+	free(lyrics->marks);
 	memset(lyrics, 0, sizeof(*lyrics));
 }
 

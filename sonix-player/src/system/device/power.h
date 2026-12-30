@@ -157,6 +157,9 @@ void power_hold_screen_on(bool hold);
 // of the two letting go does not release the other.
 void power_hold_screen_for_view(bool hold);
 
+// R1 fork: held by a book being read, while its "keep screen on" is.
+void power_hold_screen_for_book(bool hold);
+
 // R1 fork: "Always on" in the control centre. While on, the idle timer never
 // turns the screen off. Kept in memory only: a restart switches it off.
 void power_set_screen_always_on(bool on);

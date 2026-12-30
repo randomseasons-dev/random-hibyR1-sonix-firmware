@@ -3027,8 +3027,12 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 	// pinyin initial, which files a Chinese title under Z while this collation
 	// sorts it past Z: the counts and the list would disagree and the strip
 	// would land on the wrong rows, with the totals still adding up.
-	bool keyed = list_uses_sortkey(kind);
-	snprintf(rows_select, sizeof(rows_select), "rowid, %s", keyed ? "sortkey" : name_column(kind));
+	//
+	// Tracks by artist are filed under the artist, whose name is read instead
+	// (R1 fork 1.5.10).
+	bool by_artist = kind == LIBRARY_LIST_TRACKS && order == LIBRARY_ORDER_ARTIST;
+	bool keyed = list_uses_sortkey(kind) && !by_artist;
+	snprintf(rows_select, sizeof(rows_select), "rowid, %s", by_artist ? "artist" : keyed ? "sortkey" : name_column(kind));
 	list_sql(count_sql, sizeof(count_sql), "COUNT(*)", kind, filter, value, order);
 	list_sql(rows_sql, sizeof(rows_sql), rows_select, kind, filter, value, order);
 	if (!rows_sql[0]) {
@@ -3107,6 +3111,10 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 			ix->rows[ix->count++] = (int32_t)sqlite3_column_int64(stmt, 0);
 			const char *second = (const char *)sqlite3_column_text(stmt, 1);
 			char letter = keyed ? library_index_letter_of_key(second) : library_index_letter(second ? second : "");
+			// The tracks with no artist run last, not first.
+			if (by_artist && (!second || !second[0])) {
+				letter = LIBRARY_INDEX_PAST_Z;
+			}
 			ix->buckets[library_index_slot(letter)]++;
 		}
 		sqlite3_finalize(stmt);
@@ -3118,7 +3126,7 @@ library_index_t *library_index_open(library_list_t kind, library_filter_t filter
 		bool by_name = kind != LIBRARY_LIST_FAVOURITES && kind != LIBRARY_LIST_PLAYLIST && kind != LIBRARY_LIST_YEARS &&
 					   kind != LIBRARY_LIST_MOST_PLAYED &&
 					   order != LIBRARY_ORDER_ALBUM && order != LIBRARY_ORDER_ADDED && order != LIBRARY_ORDER_YEAR &&
-					   order != LIBRARY_ORDER_YEAR_DESC && order != LIBRARY_ORDER_ARTIST &&
+					   order != LIBRARY_ORDER_YEAR_DESC && (order != LIBRARY_ORDER_ARTIST || by_artist) &&
 					   !(kind == LIBRARY_LIST_TRACKS && filter == LIBRARY_FILTER_ALBUM);
 		ix->buckets_valid = by_name && ix->count > 0;
 	}

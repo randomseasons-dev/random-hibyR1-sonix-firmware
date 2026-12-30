@@ -22,17 +22,33 @@ typedef struct {
 	const char *text; // may be empty: a pause between verses
 } lyrics_line_t;
 
+// R1 fork 1.5.10: a chord written in the words, "[Am]", taken out of the text
+// and kept with the place it was at.
+typedef struct {
+	int line;
+	int at; // the character it stands over
+	char name[12];
+} lyrics_mark_t;
+
 typedef struct {
 	lyrics_line_t *lines;
 	int count;
 	bool synced;
 	char *arena; // the text every line points into
+	lyrics_mark_t *marks; // in the order of the lines, NULL when there are none
+	int mark_count;
 } lyrics_t;
 
 // Reads the lyrics of `path`. `title` is the track's title, for the files
 // named after it; NULL or empty to look only by file name. False, with `out`
 // empty, when there are none. Reads the card: not on the interface thread.
 bool lyrics_load(const char *path, const char *title, lyrics_t *out);
+
+// The words and chords of a chord sheet beside the track: "<file name>.cho",
+// .chordpro, .chopro or .crd, then the same after the title. ChordPro, or plain
+// text with the chords on a line of their own over the words; [mm:ss] stamps
+// time the lines, as in LRC. False when there is none, or it has no chords.
+bool lyrics_load_chords(const char *path, const char *title, lyrics_t *out);
 
 void lyrics_free(lyrics_t *lyrics);
 

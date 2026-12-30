@@ -9,6 +9,7 @@
 #include "src/system/ebook/bookmarks.h"
 #include "src/system/ebook/ebook.h"
 #include "src/gui/nowplaying/cover.h"
+#include "src/gui/nowplaying/player.h"
 #include "src/gui/ebook/ebookbar.h"
 #include "src/gui/ebook/bookicons.h"
 #include "src/gui/ebook/ebookfonts.h"
@@ -154,6 +155,17 @@ static int32_t log_scrolled; // pixels read down one long chapter
 static void log_page(bool forward);
 static reader_theme_t opt_theme = THEME_LIGHT;
 static turn_mode_t opt_turn = TURN_INSTANT;
+
+// Which gestures turn a page, and whether a book keeps the screen lit
+// (R1 fork 1.5.10). Vertical turns no pages, so the first says nothing there.
+typedef enum {
+	TURN_BY_BOTH = 0,
+	TURN_BY_SWIPE,
+	TURN_BY_TAP,
+	TURN_BY_COUNT,
+} turn_by_t;
+static turn_by_t opt_turn_by = TURN_BY_BOTH;
+static bool opt_keep_on = true;
 
 // How much of the page the strip along the bottom takes, plus the gap that
 // keeps the last line off it. Not a constant: the reader chooses what is on the
@@ -2037,6 +2049,7 @@ static void page_pressed_cb(lv_event_t *e) {
 	static lv_point_t start;
 	static uint32_t pressed_at;
 	static bool tracking;
+	static bool wandered; // moved off where it came down: no hold any more
 	// The tap before this one, for telling a double tap from two taps.
 	static uint32_t last_tap_at;
 	static lv_point_t last_tap_at_point;
@@ -2051,9 +2064,26 @@ static void page_pressed_cb(lv_event_t *e) {
 		lv_indev_get_point(indev, &start);
 		pressed_at = lv_tick_get();
 		tracking = true;
+		wandered = false;
 		return;
 	}
-	if (!tracking || code == LV_EVENT_PRESSING) {
+	if (!tracking) {
+		return;
+	}
+	if (code == LV_EVENT_PRESSING) {
+		// Held still in the middle: the menu comes up under the finger, and what
+		// that finger does from here on is nobody's (R1 fork 1.5.10).
+		lv_point_t p;
+		lv_indev_get_point(indev, &p);
+		if (LV_ABS(p.x - start.x) > 20 || LV_ABS(p.y - start.y) > 20) {
+			wandered = true;
+		}
+		if (!wandered && !turning && lv_tick_elaps(pressed_at) > LONG_PRESS_MS && in_the_centre(&p)) {
+			tracking = false;
+			last_tap_at = 0;
+			menu_open();
+			lv_indev_wait_release(indev);
+		}
 		return;
 	}
 	if (code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST) {
@@ -2087,13 +2117,10 @@ static void page_pressed_cb(lv_event_t *e) {
 	}
 	last_tap_at = 0;
 
-	// Held still: the menu, if it was held in the middle. Either way a hold
-	// never turns a page -- someone who holds a finger down meant something by
-	// it, and turning a page when they give up is the wrong answer to both.
+	// Held still outside the middle, where a hold means nothing. It never turns
+	// a page: someone who holds a finger down meant something by it, and turning
+	// a page when they give up is the wrong answer.
 	if (!moved && lv_tick_elaps(pressed_at) > LONG_PRESS_MS) {
-		if (in_the_centre(&end)) {
-			menu_open();
-		}
 		return;
 	}
 
@@ -2107,6 +2134,9 @@ static void page_pressed_cb(lv_event_t *e) {
 	// A sideways drag turns the page the way it is dragged. A vertical book is
 	// read towards the left, so there the drag to the right is the next page.
 	int forward_dx = tategaki ? -dx : dx;
+	if (moved && opt_turn_by == TURN_BY_TAP) {
+		return;
+	}
 	if (forward_dx < -40 && LV_ABS(dx) > LV_ABS(dy)) {
 		page_next();
 		return;
@@ -2115,8 +2145,8 @@ static void page_pressed_cb(lv_event_t *e) {
 		page_prev();
 		return;
 	}
-	if (moved) {
-		return; // a drag that went nowhere in particular
+	if (moved || opt_turn_by == TURN_BY_SWIPE) {
+		return; // a drag that went nowhere in particular, or a tap that is not asked for
 	}
 
 	// A tap: left edge back, right edge forward, and a band down the middle
@@ -2289,7 +2319,12 @@ static void menu_theme_refresh(void) {
 
 // Empties both pages before their fonts are closed: a label must never outlive
 // the face it is drawn in.
+static lv_obj_t *sample_paper; // the paragraph the Text page shows, over its rows
+
 static void pages_clear(void) {
+	if (sample_paper) {
+		lv_obj_clean(sample_paper);
+	}
 	lv_obj_clean(page_box);
 	lv_obj_clean(page_spare);
 	walk_reset();
@@ -2299,6 +2334,12 @@ static void build_chapters(void);
 static void build_font(void);
 static void text_panel_forget(void);
 static void build_theme(void);
+static void look_panel_forget(void);
+static void sample_refresh(void);
+
+// Where the Text and Settings rows are put: the card over the book, or a page of
+// the player reached from the shelf. One set of rows, so the two cannot differ.
+static lv_obj_t *panel_body;
 
 static void menu_close(void) {
 	if (menu_veil) {
@@ -2309,6 +2350,7 @@ static void menu_close(void) {
 		// keeping around while a book is being read.
 		lv_obj_clean(menu_body);
 		text_panel_forget();
+		look_panel_forget();
 		chapters_built = 0;
 	}
 }
@@ -2360,7 +2402,9 @@ static void section_open(lv_event_t *e) {
 
 	lv_obj_clean(menu_body);
 	text_panel_forget();
+	look_panel_forget();
 	chapters_built = 0;
+	panel_body = menu_body;
 	menu_section = which;
 	card_shape(which == SECTION_FONT);
 	lv_label_set_text(menu_heading, tr(SECTION_TITLES[which]));
@@ -2388,6 +2432,7 @@ static void section_back_cb(lv_event_t *e) {
 	(void)e;
 	lv_obj_clean(menu_body);
 	text_panel_forget();
+	look_panel_forget();
 	chapters_built = 0;
 	lv_obj_set_style_bg_opa(menu_veil, LV_OPA_60, 0);
 	lv_obj_set_hidden(menu_card, true);
@@ -2804,11 +2849,14 @@ static void text_panel_refresh(void) {
 static void text_changed(void) {
 	config_store_save(config_ebook_store());
 	ebookfonts_set_word_space(opt_word);
-	lv_obj_set_style_pad_all(page_box, opt_margin, 0);
-	lv_obj_set_style_pad_all(page_spare, opt_margin, 0);
-	page_stack_depth = 0;
-	page_number_recount();
-	show_page();
+	if (book) {
+		lv_obj_set_style_pad_all(page_box, opt_margin, 0);
+		lv_obj_set_style_pad_all(page_spare, opt_margin, 0);
+		page_stack_depth = 0;
+		page_number_recount();
+		show_page();
+	}
+	sample_refresh();
 	text_panel_refresh();
 }
 
@@ -2850,7 +2898,7 @@ static void family_open(ebookfont_t family) {
 	opt_family = family;
 	config_store_set_int(config_ebook_store(), "ebook", "font", (long)family);
 	pages_clear();
-	ebookfonts_open(g_cfg->sd_root_path, opt_size, ebook_is_japanese(book), family);
+	ebookfonts_open(g_cfg->sd_root_path, opt_size, book && ebook_is_japanese(book), family);
 }
 
 static void family_cb(lv_event_t *e) {
@@ -2904,7 +2952,7 @@ static lv_obj_t *plain_box(lv_obj_t *parent) {
 
 // A row of the panel: the name on the left, whatever sets it on the right.
 static lv_obj_t *text_row(const char *tag) {
-	lv_obj_t *row = plain_box(menu_body);
+	lv_obj_t *row = plain_box(panel_body);
 	lv_obj_set_size(row, lv_pct(100), 56);
 	lv_obj_add_style(row, &theme_style_card, 0);
 	lv_obj_set_style_border_width(row, 0, 0);
@@ -3004,8 +3052,9 @@ static void align_pill(lv_obj_t *bed, int which) {
 
 static void build_font(void) {
 	// A Japanese book is set in the Japanese face whatever is chosen here.
-	if (!ebook_is_japanese(book)) {
-		lv_obj_t *cards = plain_box(menu_body);
+	bool japanese = book && ebook_is_japanese(book);
+	if (!japanese) {
+		lv_obj_t *cards = plain_box(panel_body);
 		lv_obj_set_size(cards, lv_pct(100), LV_SIZE_CONTENT);
 		lv_obj_set_flex_flow(cards, LV_FLEX_FLOW_ROW);
 		lv_obj_set_style_pad_column(cards, 9, 0);
@@ -3023,11 +3072,12 @@ static void build_font(void) {
 	lv_obj_set_width(size_value, 66);
 	size_button(row, "+", READER_SIZE_STEP);
 
-	if (!ebook_is_japanese(book)) {
+	if (!japanese) {
+		static const text_align_t ORDER[ALIGN_COUNT] = {ALIGN_JUSTIFY, ALIGN_LEFT, ALIGN_CENTRE, ALIGN_RIGHT};
 		row = text_row("ebookreader_alignment");
 		lv_obj_t *bed = pill_bed(row);
 		for (int i = 0; i < ALIGN_COUNT; i++) {
-			align_pill(bed, i);
+			align_pill(bed, ORDER[i]);
 		}
 	}
 
@@ -3058,6 +3108,24 @@ static void build_font(void) {
 static lv_obj_t *theme_pills[3];
 static lv_obj_t *turn_rows[3];
 static lv_obj_t *turn_ticks[3];
+static lv_obj_t *turn_by_card;
+static lv_obj_t *turn_by_pills[TURN_BY_COUNT];
+static lv_obj_t *keep_on_switch;
+static lv_obj_t *strip_switches[EBOOKBAR_COUNT];
+static lv_obj_t *strip_scope_row;
+static lv_obj_t *strip_scopes[EBOOKBAR_SCOPE_COUNT];
+
+static void look_panel_forget(void) {
+	memset(theme_pills, 0, sizeof(theme_pills));
+	memset(turn_rows, 0, sizeof(turn_rows));
+	memset(turn_ticks, 0, sizeof(turn_ticks));
+	turn_by_card = NULL;
+	memset(turn_by_pills, 0, sizeof(turn_by_pills));
+	keep_on_switch = NULL;
+	memset(strip_switches, 0, sizeof(strip_switches));
+	strip_scope_row = NULL;
+	memset(strip_scopes, 0, sizeof(strip_scopes));
+}
 
 static void theme_refresh(void) {
 	for (int i = 0; i < 3; i++) {
@@ -3072,7 +3140,9 @@ static void theme_cb(lv_event_t *e) {
 	config_store_set_int(config_ebook_store(), "ebook", "theme", (int)opt_theme);
 	config_store_save(config_ebook_store());
 	theme_refresh();
-	show_page();
+	if (book) {
+		show_page();
+	}
 }
 
 static void turn_refresh(void) {
@@ -3083,6 +3153,83 @@ static void turn_refresh(void) {
 		if (turn_rows[i]) {
 			lv_obj_set_style_bg_opa(turn_rows[i], i == (int)opt_turn ? LV_OPA_20 : LV_OPA_TRANSP, 0);
 		}
+	}
+	for (int i = 0; i < TURN_BY_COUNT; i++) {
+		if (turn_by_pills[i]) {
+			settingsrow_pill_active(turn_by_pills[i], i == (int)opt_turn_by);
+		}
+	}
+	// Vertical scrolls: there is no page for either gesture to turn.
+	if (turn_by_card) {
+		lv_obj_set_style_opa(turn_by_card, opt_turn == TURN_VERTICAL ? LV_OPA_40 : LV_OPA_COVER, 0);
+	}
+}
+
+static void turn_by_cb(lv_event_t *e) {
+	if (opt_turn == TURN_VERTICAL) {
+		return;
+	}
+	opt_turn_by = (turn_by_t)(intptr_t)lv_event_get_user_data(e);
+	config_store_set_int(config_ebook_store(), "ebook", "turn_by", (int)opt_turn_by);
+	config_store_save(config_ebook_store());
+	turn_refresh();
+}
+
+static void keep_on_cb(lv_event_t *e) {
+	opt_keep_on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+	config_store_set_int(config_ebook_store(), "ebook", "keep_screen_on", opt_keep_on);
+	config_store_save(config_ebook_store());
+	power_hold_screen_for_book(book && opt_keep_on);
+}
+
+// The strip along the bottom, as on its own page: what is on it changes how
+// much room the page above has.
+static void strip_refresh(void) {
+	for (int i = 0; i < EBOOKBAR_SCOPE_COUNT; i++) {
+		if (strip_scopes[i]) {
+			settingsrow_pill_active(strip_scopes[i], i == (int)ebookbar_scope());
+		}
+	}
+	if (strip_scope_row) {
+		lv_obj_set_hidden(strip_scope_row, !ebookbar_option(EBOOKBAR_PROGRESS));
+	}
+}
+
+static void strip_changed(void) {
+	strip_refresh();
+	if (!book) {
+		return;
+	}
+	lv_anim_delete(page_box, NULL);
+	lv_anim_delete(page_spare, NULL);
+	turning = false;
+	lv_obj_clean(page_spare);
+	lv_obj_set_x(page_box, 0);
+	lv_obj_set_x(page_spare, (int32_t)g_cfg->screen_width);
+	int32_t box_h = (int32_t)g_cfg->screen_height - bar_space();
+	lv_obj_set_height(page_box, box_h);
+	lv_obj_set_height(page_spare, box_h);
+	page_stack_depth = 0;
+	page_number_recount();
+	show_page();
+}
+
+static void strip_option_cb(lv_event_t *e) {
+	lv_obj_t *target = lv_event_get_target(e);
+	for (int i = 0; i < EBOOKBAR_COUNT; i++) {
+		if (strip_switches[i] == target) {
+			ebookbar_set_option((ebookbar_option_t)i, lv_obj_has_state(target, LV_STATE_CHECKED));
+			strip_changed();
+			return;
+		}
+	}
+}
+
+static void strip_scope_cb(lv_event_t *e) {
+	ebookbar_set_scope((ebookbar_scope_t)(intptr_t)lv_event_get_user_data(e));
+	strip_refresh();
+	if (book) {
+		update_status();
 	}
 }
 
@@ -3098,6 +3245,9 @@ static void turn_cb(lv_event_t *e) {
 	config_store_set_int(config_ebook_store(), "ebook", "turn", (int)opt_turn);
 	config_store_save(config_ebook_store());
 	turn_refresh();
+	if (!book) {
+		return;
+	}
 
 	// Whatever the slide was doing, it is not doing it any more.
 	lv_anim_delete(page_box, NULL);
@@ -3168,24 +3318,60 @@ static void turn_row(lv_obj_t *parent, int index, const lv_image_dsc_t *icon, co
 	turn_ticks[index] = tick;
 }
 
+static void look_heading(const char *tag) {
+	lv_obj_t *heading = lv_label_create(panel_body);
+	lv_label_set_text(heading, tr(tag));
+	lv_obj_set_width(heading, lv_pct(100));
+	lv_obj_add_style(heading, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(heading, &font_ui_20, 0);
+	lv_obj_set_style_margin_top(heading, 10, 0);
+}
+
 static void build_theme(void) {
 	lv_obj_t *pills = NULL;
-	settingsrow_pills(menu_body, "ebookreader_reading_theme", &pills);
+	settingsrow_pills(panel_body, "ebookreader_reading_theme", &pills);
 	theme_pills[0] = settingsrow_pill(pills, "ebookreader_theme_paper", THEME_LIGHT, theme_cb);
 	theme_pills[1] = settingsrow_pill(pills, "ebookreader_theme_sepia", THEME_SEPIA, theme_cb);
 	theme_pills[2] = settingsrow_pill(pills, "ebookreader_theme_night", THEME_DARK, theme_cb);
 	theme_refresh();
 
-	lv_obj_t *heading = lv_label_create(menu_body);
-	lv_label_set_text(heading, tr("ebookreader_page_turn"));
-	lv_obj_add_style(heading, &theme_style_text_dim, 0);
-	lv_obj_set_style_text_font(heading, &font_ui_20, 0);
-	lv_obj_set_style_margin_top(heading, 10, 0);
+	look_heading("ebookreader_page_turn");
+	turn_row(panel_body, TURN_INSTANT, &icon_ebook_turn_fast, "ebookreader_turn_instant");
+	turn_row(panel_body, TURN_SLIDE, &icon_ebook_turn_slide, "ebookreader_turn_slide");
+	turn_row(panel_body, TURN_VERTICAL, &icon_ebook_turn_vertical, "ebookreader_turn_vertical");
 
-	turn_row(menu_body, TURN_INSTANT, &icon_ebook_turn_fast, "ebookreader_turn_instant");
-	turn_row(menu_body, TURN_SLIDE, &icon_ebook_turn_slide, "ebookreader_turn_slide");
-	turn_row(menu_body, TURN_VERTICAL, &icon_ebook_turn_vertical, "ebookreader_turn_vertical");
+	turn_by_card = settingsrow_pills(panel_body, "ebookreader_turn_by", &pills);
+	turn_by_pills[TURN_BY_SWIPE] = settingsrow_pill(pills, "ebookreader_turn_by_swipe", TURN_BY_SWIPE, turn_by_cb);
+	turn_by_pills[TURN_BY_TAP] = settingsrow_pill(pills, "ebookreader_turn_by_tap", TURN_BY_TAP, turn_by_cb);
+	turn_by_pills[TURN_BY_BOTH] = settingsrow_pill(pills, "ebookreader_turn_by_both", TURN_BY_BOTH, turn_by_cb);
 	turn_refresh();
+
+	settingsrow_toggle(panel_body, "ebookreader_keep_screen_on", &keep_on_switch, keep_on_cb);
+	if (opt_keep_on) {
+		lv_obj_add_state(keep_on_switch, LV_STATE_CHECKED);
+	}
+
+	// On the shelf's side this has a page of its own, with a preview; over a book
+	// the strip itself is the preview.
+	if (panel_body != menu_body) {
+		return;
+	}
+	look_heading("ebooksettings_reading_bar");
+	for (int i = 0; i < EBOOKBAR_COUNT; i++) {
+		const char *tag = ebookbar_option_tag((ebookbar_option_t)i);
+		if (i == EBOOKBAR_PROGRESS) {
+			settingsrow_toggle_pills(panel_body, tag, strip_option_cb, &strip_switches[i], &strip_scope_row);
+			for (int s = 0; s < EBOOKBAR_SCOPE_COUNT; s++) {
+				strip_scopes[s] = settingsrow_pill(strip_scope_row, ebookbar_scope_tag((ebookbar_scope_t)s), s, strip_scope_cb);
+			}
+		} else {
+			settingsrow_toggle(panel_body, tag, &strip_switches[i], strip_option_cb);
+		}
+		if (ebookbar_option((ebookbar_option_t)i)) {
+			lv_obj_add_state(strip_switches[i], LV_STATE_CHECKED);
+		}
+	}
+	strip_refresh();
 }
 
 // ---------------------------------------------------------------------------
@@ -3255,7 +3441,7 @@ static void build_menu(gui_config_t *cfg) {
 	lv_obj_set_scrollable(icons, false);
 	bar_button(icons, &icon_ebook_chapter, "chapters", section_open, SECTION_CHAPTERS);
 	bar_button(icons, &icon_ebook_font, "ebookreader_font_settings", section_open, SECTION_FONT);
-	bar_button(icons, &icon_ebook_theme, "ebookreader_book_theme", section_open, SECTION_THEME);
+	bar_button(icons, &icon_books_settings, "ebookreader_book_theme", section_open, SECTION_THEME);
 	menu_mark = bar_button(icons, &icon_books_unmarked, "ebookreader_bookmark", bookmark_cb, SECTION_CHAPTERS);
 
 	// Under the three, separated: leaving is not a fourth thing to look at
@@ -3439,9 +3625,6 @@ static void reader_unloaded_cb(lv_event_t *e) {
 		lv_obj_clean(page_spare);
 	}
 	menu_close();
-	theme_pills[0] = theme_pills[1] = theme_pills[2] = NULL;
-	turn_rows[0] = turn_rows[1] = turn_rows[2] = NULL;
-	turn_ticks[0] = turn_ticks[1] = turn_ticks[2] = NULL;
 	ebookfonts_close();
 	if (book) {
 		position_save();
@@ -3450,7 +3633,7 @@ static void reader_unloaded_cb(lv_event_t *e) {
 		book = NULL;
 		ebook_log_memory(NULL, "closed");
 	}
-	power_hold_screen_on(false);
+	power_hold_screen_for_book(false);
 }
 
 // Where the next open should land, when it is not "wherever it was left". Set
@@ -3473,6 +3656,17 @@ void ebookreader_open(const char *path) {
 	}
 }
 
+static void look_options_load(void) {
+	config_store_t *store = config_ebook_store();
+	long theme_saved = config_store_get_int(store, "ebook", "theme", THEME_LIGHT);
+	opt_theme = theme_saved >= 0 && theme_saved <= THEME_DARK ? (reader_theme_t)theme_saved : THEME_LIGHT;
+	long turn = config_store_get_int(store, "ebook", "turn", TURN_INSTANT);
+	opt_turn = turn >= 0 && turn <= TURN_VERTICAL ? (turn_mode_t)turn : TURN_INSTANT;
+	long by = config_store_get_int(store, "ebook", "turn_by", TURN_BY_BOTH);
+	opt_turn_by = by >= 0 && by < TURN_BY_COUNT ? (turn_by_t)by : TURN_BY_BOTH;
+	opt_keep_on = config_store_get_int(store, "ebook", "keep_screen_on", 1) != 0;
+}
+
 static bool open_book(const char *path) {
 	log_running = false; // until the new book is on its page
 	if (book) {
@@ -3493,11 +3687,7 @@ static bool open_book(const char *path) {
 
 	text_options_load();
 	ebookfonts_set_word_space(opt_word);
-	opt_theme = (reader_theme_t)config_store_get_int(config_ebook_store(), "ebook", "theme", THEME_LIGHT);
-	opt_turn = (turn_mode_t)config_store_get_int(config_ebook_store(), "ebook", "turn", TURN_INSTANT);
-	if (opt_turn > TURN_VERTICAL) {
-		opt_turn = TURN_INSTANT;
-	}
+	look_options_load();
 
 	tategaki = ebook_is_vertical(book);
 	ebookfonts_open(g_cfg->sd_root_path, opt_size, ebook_is_japanese(book), opt_family);
@@ -3539,7 +3729,7 @@ static bool open_book(const char *path) {
 	// A page of a book is looked at for minutes without a finger touching the
 	// glass, which is exactly what the screen timeout is for -- so it is held
 	// off while the reader is up.
-	power_hold_screen_on(true);
+	power_hold_screen_for_book(opt_keep_on);
 	log_since = lv_tick_get();
 	log_ms = log_pages = 0;
 	log_scrolled = 0;
@@ -3566,6 +3756,162 @@ static lv_obj_t *make_page_box(gui_config_t *cfg) {
 	lv_obj_add_event_cb(box, page_pressed_cb, LV_EVENT_PRESS_LOST, NULL);
 	lv_obj_add_event_cb(box, vertical_scrolled_cb, LV_EVENT_SCROLL_END, NULL);
 	return box;
+}
+
+// ---------------------------------------------------------------------------
+// the same Text and Settings, reached from the shelf (R1 fork 1.5.10)
+//
+// The rows are the ones the menu over a book shows, built by the same code, with
+// no book open. Built as the page is shown and taken down as it goes, because
+// there is one set of them.
+// ---------------------------------------------------------------------------
+
+lv_obj_t *ebooktext_screen;
+lv_obj_t *ebooklook_screen;
+static lv_obj_t *text_list;
+static lv_obj_t *look_list;
+static lv_obj_t *outside_reset;
+
+#define SAMPLE_H 210
+
+static void sample_refresh(void) {
+	if (!sample_paper) {
+		return;
+	}
+	lv_obj_clean(sample_paper);
+	lv_obj_set_style_bg_color(sample_paper, paper_colour(), 0);
+	int32_t width = (int32_t)g_cfg->screen_width - 2 * g_cfg->padding - 2 * opt_margin;
+	lv_obj_set_style_pad_hor(sample_paper, opt_margin, 0);
+	const lv_font_t *face = ebookfonts_face(false, false);
+	static const char *const TAGS[2] = {"ebookreader_sample_1", "ebookreader_sample_2"};
+	for (int i = 0; i < 2; i++) {
+		const char *text = tr(TAGS[i]);
+		lv_obj_t *para = NULL;
+		if (opt_align == ALIGN_JUSTIFY && justify_can(text, (uint32_t)strlen(text))) {
+			justify_run_t run = {.text = text, .length = (uint32_t)strlen(text), .font = face};
+			para = justify_create(sample_paper, &run, 1, width, opt_line, ink_colour(), true);
+		}
+		if (!para) {
+			para = lv_label_create(sample_paper);
+			lv_obj_set_width(para, width);
+			lv_label_set_text(para, text);
+			lv_obj_set_style_text_font(para, face, 0);
+			lv_obj_set_style_text_color(para, ink_colour(), 0);
+			lv_obj_set_style_text_line_space(para, opt_line, 0);
+			lv_obj_set_style_text_align(para,
+										opt_align == ALIGN_CENTRE  ? LV_TEXT_ALIGN_CENTER
+										: opt_align == ALIGN_RIGHT ? LV_TEXT_ALIGN_RIGHT
+																   : LV_TEXT_ALIGN_LEFT,
+										0);
+		}
+		lv_obj_set_style_margin_bottom(para, opt_size * 2 / 3 * opt_para, 0);
+	}
+}
+
+static void text_page_shown_cb(lv_event_t *e) {
+	(void)e;
+	if (book) {
+		return; // not reachable with a book on the page; its panel owns the rows
+	}
+	text_options_load();
+	look_options_load();
+	ebookfonts_set_word_space(opt_word);
+	ebookfonts_open(g_cfg->sd_root_path, opt_size, false, opt_family);
+	lv_obj_clean(text_list);
+	text_panel_forget();
+	panel_body = text_list;
+	lv_obj_set_style_text_color(outside_reset, theme()->accent_text, 0);
+	build_font();
+	sample_refresh();
+	lv_obj_scroll_to_y(text_list, 0, LV_ANIM_OFF);
+}
+
+static void text_page_gone_cb(lv_event_t *e) {
+	(void)e;
+	lv_obj_clean(sample_paper);
+	lv_obj_clean(text_list);
+	if (!book) {
+		text_panel_forget();
+		ebookfonts_close();
+	}
+}
+
+static void look_page_shown_cb(lv_event_t *e) {
+	(void)e;
+	if (book) {
+		return;
+	}
+	look_options_load();
+	lv_obj_clean(look_list);
+	look_panel_forget();
+	panel_body = look_list;
+	build_theme();
+	lv_obj_scroll_to_y(look_list, 0, LV_ANIM_OFF);
+}
+
+static void look_page_gone_cb(lv_event_t *e) {
+	(void)e;
+	lv_obj_clean(look_list);
+	if (!book) {
+		look_panel_forget();
+	}
+}
+
+static lv_obj_t *page_list(lv_obj_t *screen, gui_config_t *cfg, int32_t top) {
+	lv_obj_t *list = lv_obj_create(screen);
+	lv_obj_remove_style_all(list);
+	lv_obj_set_size(list, cfg->screen_width, (int32_t)cfg->screen_height - top);
+	lv_obj_set_pos(list, 0, top);
+	lv_obj_set_style_pad_hor(list, cfg->padding, 0);
+	lv_obj_set_style_pad_top(list, 12, 0);
+	lv_obj_set_style_pad_bottom(list, cfg->padding, 0);
+	lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_style_pad_row(list, 8, 0);
+	lv_obj_set_scroll_dir(list, LV_DIR_VER);
+	switcher_attach_back_gesture(screen);
+	switcher_attach_back_gesture(list);
+	player_sheet_attach_drag(list, true);
+	return list;
+}
+
+static void outside_pages_init(gui_config_t *cfg) {
+	int32_t top = settingsrow_content_top(cfg);
+
+	ebooktext_screen = lv_obj_create(NULL);
+	lv_obj_add_style(ebooktext_screen, &theme_style_screen, 0);
+	settingsrow_title_corner_slots(settingsrow_title(ebooktext_screen, cfg, "ebookreader_font_settings"), cfg, 2);
+	lv_obj_t *reset_btn = lv_btn_create(ebooktext_screen);
+	lv_obj_remove_style_all(reset_btn);
+	lv_obj_set_size(reset_btn, LV_SIZE_CONTENT, 56);
+	lv_obj_set_style_pad_hor(reset_btn, 10, 0);
+	lv_obj_align(reset_btn, LV_ALIGN_TOP_RIGHT, -cfg->padding, cfg->padding + cfg->top_bar_height);
+	lv_obj_add_event_cb(reset_btn, text_reset_cb, LV_EVENT_CLICKED, NULL);
+	lv_obj_t *reset = lv_label_create(reset_btn);
+	lv_label_set_text(reset, tr("reset"));
+	lv_obj_set_style_text_font(reset, &font_ui_22, 0);
+	outside_reset = reset;
+	lv_obj_center(reset);
+
+	sample_paper = lv_obj_create(ebooktext_screen);
+	lv_obj_remove_style_all(sample_paper);
+	lv_obj_set_size(sample_paper, (int32_t)cfg->screen_width - 2 * cfg->padding, SAMPLE_H);
+	lv_obj_set_pos(sample_paper, cfg->padding, top);
+	lv_obj_set_style_bg_opa(sample_paper, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(sample_paper, 12, 0);
+	lv_obj_set_style_pad_ver(sample_paper, 14, 0);
+	lv_obj_set_scrollable(sample_paper, false);
+	lv_obj_set_flex_flow(sample_paper, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_event_bubble(sample_paper, true);
+	text_list = page_list(ebooktext_screen, cfg, top + SAMPLE_H);
+	lv_obj_add_event_cb(ebooktext_screen, text_page_shown_cb, LV_EVENT_SCREEN_LOAD_START, NULL);
+	lv_obj_add_event_cb(ebooktext_screen, text_page_gone_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+
+	ebooklook_screen = lv_obj_create(NULL);
+	lv_obj_add_style(ebooklook_screen, &theme_style_screen, 0);
+	settingsrow_title(ebooklook_screen, cfg, "ebookreader_book_theme");
+	look_list = page_list(ebooklook_screen, cfg, top);
+	lv_obj_add_event_cb(ebooklook_screen, look_page_shown_cb, LV_EVENT_SCREEN_LOAD_START, NULL);
+	lv_obj_add_event_cb(ebooklook_screen, look_page_gone_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
 }
 
 void ebookreader_init(gui_config_t *cfg) {
@@ -3615,6 +3961,7 @@ void ebookreader_init(gui_config_t *cfg) {
 	lv_obj_align(status_bar.root, LV_ALIGN_BOTTOM_MID, 0, -6);
 
 	build_menu(cfg);
+	outside_pages_init(cfg);
 
 	// No switcher_attach_back_gesture() here, deliberately: the swipe-back and
 	// the page turn are the same gesture, and the page turn is the one a reader

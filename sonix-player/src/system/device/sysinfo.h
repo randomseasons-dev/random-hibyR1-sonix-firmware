@@ -18,7 +18,7 @@
 //     {
 //         "device-name": "HiBy R1",
 //         "dac-info": "Cirrus Logic CS43131",
-//         "OS_version": "1.5.9-beta",
+//         "OS_version": "1.5.10-beta",
 //         "build_version": "261120261333",
 //         "ota-repo": "randomseasons-dev/random-hibyR1-sonix-firmware"
 //     }

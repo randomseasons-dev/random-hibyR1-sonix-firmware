@@ -2869,6 +2869,9 @@ static void do_set_receiver_codec(const char *codec) {
 static char soft_mac[BT_MAC_MAX];
 static char soft_codec[BT_CODEC_NAME_MAX];
 
+#define RX_KEEP_SONG_MS 8000u
+static uint32_t rx_gone_at; // when the sender's stream was first missed, 0 while it is there
+
 static void do_read_receiver(void) {
 	char mac[BT_MAC_MAX];
 	btstack_stream_t info;
@@ -2882,6 +2885,7 @@ static void do_read_receiver(void) {
 	// Asked of the device rather than of the stream: a transport that is
 	// momentarily unreadable is not a device that stopped playing.
 	if (sending) {
+		rx_gone_at = 0;
 		btstack_refresh_media_status(mac);
 		// R1 fork 1.5.4: the sender's volume slider scales the sound. Set on
 		// every read, since a codec change builds a new PCM.
@@ -2892,7 +2896,14 @@ static void do_read_receiver(void) {
 			}
 		}
 	} else {
-		btstack_forget_media();
+		// A stream that drops for a moment is not a phone that has gone: the song
+		// stays for a few seconds (R1 fork 1.5.10).
+		if (!rx_gone_at) {
+			rx_gone_at = now_ms() ? now_ms() : 1;
+		}
+		if (now_ms() - rx_gone_at >= RX_KEEP_SONG_MS) {
+			btstack_forget_media();
+		}
 		soft_mac[0] = '\0';
 	}
 

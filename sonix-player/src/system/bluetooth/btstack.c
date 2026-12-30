@@ -102,6 +102,28 @@ static void media_status_set(const char *status) {
 }
 static unsigned media_track_serial;
 
+// R1 fork 1.5.10: which of the sender's players all of that is about.
+//
+// A phone can register one player per app. The one in use is its "addressed"
+// player, named by MediaControl1; what the others say is about an app that is
+// not playing, and mixing the two put yesterday's song over today's. With the
+// lock held. Empty until the first look.
+static char media_player_path[OBJECT_PATH_MAX];
+static char media_player_address[BT_ADDR_MAX];
+static bool media_player_named;	   // the sender says which one it is
+static unsigned media_empty_reads; // nameless answers in a row
+
+// How many answers without a title or artist in a row empty the page: one a
+// second is asked for, and between two songs a phone sends a few.
+#define EMPTY_READS_MAX 6
+
+static void media_follow(const char *path) {
+	if (strcmp(media_player_path, path) != 0) {
+		snprintf(media_player_path, sizeof(media_player_path), "%s", path);
+		media_empty_reads = EMPTY_READS_MAX; // the last player's song is not kept for this one
+	}
+}
+
 // One a{sv} of AVRCP track metadata into `out`. Every key the player does not
 // use is stepped over by signature, the way the device properties are read.
 static void read_track_props(dbus_reader_t *r, btstack_track_t *out) {
@@ -126,7 +148,14 @@ static void read_track_props(dbus_reader_t *r, btstack_track_t *out) {
 			dbus_r_u32(r, &ms);
 			out->duration_ms = (unsigned)ms;
 		} else if (!dbus_r_skip(r, sig)) {
-			return;
+			break;
+		}
+	}
+	// What Android writes for a field it has nothing for.
+	char *const FIELDS[] = {out->title, out->artist, out->album};
+	for (size_t i = 0; i < sizeof(FIELDS) / sizeof(FIELDS[0]); i++) {
+		if (strcasecmp(FIELDS[i], "Not Provided") == 0) {
+			FIELDS[i][0] = '\0';
 		}
 	}
 }
@@ -134,8 +163,18 @@ static void read_track_props(dbus_reader_t *r, btstack_track_t *out) {
 // Replaces the cache and bumps the serial only when something really moved: the
 // sender repeats the same metadata on every status change, and a serial that
 // moved every time would have the page redrawing for nothing.
-static void store_track(const btstack_track_t *fresh) {
+static void store_track(const btstack_track_t *fresh, bool force) {
 	pthread_mutex_lock(&lock);
+	// Nothing in it: between two songs, or while the link is renegotiated. The
+	// song on show stays until the sender has had time to say better.
+	if (!fresh->title[0] && !fresh->artist[0] && !force && media_empty_reads < EMPTY_READS_MAX) {
+		media_empty_reads++;
+		pthread_mutex_unlock(&lock);
+		return;
+	}
+	if (fresh->title[0] || fresh->artist[0]) {
+		media_empty_reads = 0;
+	}
 	if (memcmp(&media_track, fresh, sizeof(media_track)) != 0) {
 		if (strcmp(media_track.title, fresh->title) != 0 || strcmp(media_track.artist, fresh->artist) != 0) {
 			media_pos_set(0); // another track, from its start until the sender says otherwise
@@ -589,12 +628,51 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 			}
 		}
 
+		// The sender turned to another of its players: that one is asked at the
+		// next look, which note_change() below brings on.
+		if (strcmp(iface, BLUEZ_MEDIA_CONTROL_IFACE) == 0) {
+			dbus_array_iter_t props;
+			if (dbus_r_array_begin(&r, "{sv}", &props)) {
+				while (dbus_r_array_more(&r, &props)) {
+					char key[64], sig[16];
+					if (!dbus_r_string(&r, key, sizeof(key)) || !dbus_r_signature(&r, sig, sizeof(sig))) {
+						break;
+					}
+					if (strcmp(key, "Player") == 0 && strcmp(sig, "o") == 0) {
+						char player[OBJECT_PATH_MAX];
+						if (dbus_r_string(&r, player, sizeof(player))) {
+							pthread_mutex_lock(&lock);
+							char dev[OBJECT_PATH_MAX];
+							if (device_path(media_player_address, dev, sizeof(dev)) && strcmp(dev, m->path) == 0) {
+								media_player_named = true;
+								media_follow(player);
+							}
+							pthread_mutex_unlock(&lock);
+						}
+					} else if (!dbus_r_skip(&r, sig)) {
+						break;
+					}
+				}
+			}
+		}
+
 		// What the remote player is doing, which is the one honest answer to
 		// "should this key mean play or pause". bluez announces it the moment it
 		// changes, whichever end caused the change -- a tap here, the space bar
 		// over there, or the track ending -- so it is never stale by more than
 		// the signal's own flight time.
+		//
+		// Only from the player being followed. A sender that never says which one
+		// that is gets followed to whichever starts playing.
 		if (strcmp(iface, BLUEZ_MEDIA_PLAYER_IFACE) == 0) {
+			pthread_mutex_lock(&lock);
+			bool ours = !media_player_path[0] || strcmp(media_player_path, m->path) == 0;
+			bool may_turn = !ours && !media_player_named;
+			pthread_mutex_unlock(&lock);
+			btstack_track_t fresh;
+			memset(&fresh, 0, sizeof(fresh));
+			bool has_track = false;
+			char status[32] = "";
 			uint32_t position = UINT32_MAX;
 			dbus_array_iter_t props;
 			if (dbus_r_array_begin(&r, "{sv}", &props)) {
@@ -606,28 +684,39 @@ static void on_signal(dbus_conn_t *c, const dbus_msg_t *m, void *user) {
 					if (strcmp(key, "Position") == 0 && strcmp(sig, "u") == 0) {
 						dbus_r_u32(&r, &position);
 					} else if (strcmp(key, "Status") == 0 && strcmp(sig, "s") == 0) {
-						char status[32];
-						if (dbus_r_string(&r, status, sizeof(status))) {
-							pthread_mutex_lock(&lock);
-							media_status_set(status);
-							pthread_mutex_unlock(&lock);
-							fprintf(stderr, "btstack: the remote player is %s\n", status);
-						}
+						dbus_r_string(&r, status, sizeof(status));
 					} else if (strcmp(key, "Track") == 0 && strcmp(sig, "a{sv}") == 0) {
 						// The sender announces the new track before the audio
 						// changes over, so the page is right by the time the
 						// first frame of it arrives.
-						btstack_track_t fresh;
-						memset(&fresh, 0, sizeof(fresh));
 						read_track_props(&r, &fresh);
-						store_track(&fresh);
+						has_track = true;
 					} else if (!dbus_r_skip(&r, sig)) {
 						break;
 					}
 				}
 			}
-			// After the loop: a new track in the same message starts at 0 first.
-			if (position != UINT32_MAX) {
+			if (may_turn && strcasecmp(status, "playing") == 0) {
+				char dev[OBJECT_PATH_MAX];
+				pthread_mutex_lock(&lock);
+				size_t len = device_path(media_player_address, dev, sizeof(dev)) ? strlen(dev) : 0;
+				if (len && strncmp(m->path, dev, len) == 0 && m->path[len] == '/') {
+					media_follow(m->path);
+					ours = true;
+				}
+				pthread_mutex_unlock(&lock);
+			}
+			if (ours && status[0]) {
+				pthread_mutex_lock(&lock);
+				media_status_set(status);
+				pthread_mutex_unlock(&lock);
+				fprintf(stderr, "btstack: the remote player is %s\n", status);
+			}
+			if (ours && has_track) {
+				store_track(&fresh, false);
+			}
+			// Last: a new track in the same message starts at 0 first.
+			if (ours && position != UINT32_MAX) {
 				pthread_mutex_lock(&lock);
 				media_pos_set(position);
 				pthread_mutex_unlock(&lock);
@@ -1462,15 +1551,27 @@ bool btstack_stream_info(const char *address, bool receiving, btstack_stream_t *
 // AVRCP going out
 // ---------------------------------------------------------------------------
 
-// The player object the remote device registered, if it registered one. bluez
-// numbers them per device (/player0, /player1 ...) and reuses the numbers
-// across reconnections, so the path is looked up rather than remembered.
-static bool remote_player_path(dbus_conn_t *c, const char *address, char *out, size_t size) {
-	char prefix[OBJECT_PATH_MAX];
-	if (!device_path(address, prefix, sizeof(prefix))) {
+static bool get_property(dbus_conn_t *c, const char *path, const char *iface, const char *name, const char *expect,
+						 dbus_reader_t *out) {
+	dbus_writer_t *w = dbus_call_begin(c, BLUEZ_SERVICE, path, PROPS_IFACE, "Get", "ss");
+	dbus_w_string(w, iface);
+	dbus_w_string(w, name);
+	if (!dbus_call_send(c, CALL_MS, NULL, 0)) {
 		return false;
 	}
+
+	dbus_reply_reader(c, out);
+	char sig[16];
+	return dbus_r_signature(out, sig, sizeof(sig)) && strcmp(sig, expect) == 0;
+}
+
+// The best of the player objects under a device, for a sender that does not say
+// which one is in use: the one playing, else the one followed so far, else the
+// first. bluez numbers them per device (/player0, /player1 ...) and reuses the
+// numbers across reconnections, so the path is looked up rather than assumed.
+static bool best_player_path(dbus_conn_t *c, const char *prefix, const char *followed, char *out, size_t size) {
 	size_t prefix_len = strlen(prefix);
+	int best = 0;
 
 	dbus_call_begin(c, BLUEZ_SERVICE, "/", OBJMAN_IFACE, "GetManagedObjects", "");
 	if (!dbus_call_send(c, CALL_MS, NULL, 0)) {
@@ -1487,31 +1588,93 @@ static bool remote_player_path(dbus_conn_t *c, const char *address, char *out, s
 	while (dbus_r_array_more(&r, &objects)) {
 		char path[OBJECT_PATH_MAX];
 		if (!dbus_r_string(&r, path, sizeof(path))) {
-			return false;
+			return best > 0;
 		}
 
-		// Only the interface names matter here, so the property dictionaries
-		// are stepped over rather than read.
 		bool is_player = false;
+		bool is_playing = false;
 		dbus_array_iter_t ifaces;
 		if (dbus_r_array_begin(&r, "{sa{sv}}", &ifaces)) {
 			while (dbus_r_array_more(&r, &ifaces)) {
 				char iface[DBUS_NAME_MAX];
-				if (!dbus_r_string(&r, iface, sizeof(iface)) || !dbus_r_skip(&r, "a{sv}")) {
-					return false;
+				if (!dbus_r_string(&r, iface, sizeof(iface))) {
+					return best > 0;
 				}
-				if (strcmp(iface, BLUEZ_MEDIA_PLAYER_IFACE) == 0) {
-					is_player = true;
+				if (strcmp(iface, BLUEZ_MEDIA_PLAYER_IFACE) != 0) {
+					if (!dbus_r_skip(&r, "a{sv}")) {
+						return best > 0;
+					}
+					continue;
+				}
+				is_player = true;
+				dbus_array_iter_t props;
+				if (!dbus_r_array_begin(&r, "{sv}", &props)) {
+					return best > 0;
+				}
+				while (dbus_r_array_more(&r, &props)) {
+					char key[64], sig[16], status[32];
+					if (!dbus_r_string(&r, key, sizeof(key)) || !dbus_r_signature(&r, sig, sizeof(sig))) {
+						return best > 0;
+					}
+					if (strcmp(key, "Status") == 0 && strcmp(sig, "s") == 0) {
+						if (dbus_r_string(&r, status, sizeof(status))) {
+							is_playing = strcasecmp(status, "playing") == 0;
+						}
+					} else if (!dbus_r_skip(&r, sig)) {
+						return best > 0;
+					}
 				}
 			}
 		}
 
 		if (is_player && strncmp(path, prefix, prefix_len) == 0 && path[prefix_len] == '/') {
-			snprintf(out, size, "%s", path);
-			return true;
+			int rank = is_playing ? 3 : strcmp(path, followed) == 0 ? 2 : 1;
+			if (rank > best) {
+				best = rank;
+				snprintf(out, size, "%s", path);
+			}
 		}
 	}
-	return false;
+	return best > 0;
+}
+
+// The player to ask and to send keys to. A sender that names the one in use is
+// asked each time -- one small call -- so that changing app on the phone is
+// followed even when its announcement was missed. `fresh` looks through the
+// objects again for one that does not name it.
+static bool remote_player_path(dbus_conn_t *c, const char *address, bool fresh, char *out, size_t size) {
+	char prefix[OBJECT_PATH_MAX];
+	if (!device_path(address, prefix, sizeof(prefix))) {
+		return false;
+	}
+	size_t prefix_len = strlen(prefix);
+
+	char followed[OBJECT_PATH_MAX];
+	pthread_mutex_lock(&lock);
+	snprintf(followed, sizeof(followed), "%s", strcmp(media_player_address, address) == 0 ? media_player_path : "");
+	pthread_mutex_unlock(&lock);
+
+	dbus_reader_t r;
+	char named[OBJECT_PATH_MAX] = "";
+	bool told = get_property(c, prefix, BLUEZ_MEDIA_CONTROL_IFACE, "Player", "o", &r) &&
+				dbus_r_string(&r, named, sizeof(named)) && strncmp(named, prefix, prefix_len) == 0 &&
+				named[prefix_len] == '/';
+	bool found = told;
+	if (told) {
+		snprintf(out, size, "%s", named);
+	} else if (followed[0] && !fresh) {
+		snprintf(out, size, "%s", followed);
+		found = true;
+	} else {
+		found = best_player_path(c, prefix, followed, out, size);
+	}
+
+	pthread_mutex_lock(&lock);
+	snprintf(media_player_address, sizeof(media_player_address), "%s", address);
+	media_player_named = told;
+	media_follow(found ? out : "");
+	pthread_mutex_unlock(&lock);
+	return found;
 }
 
 bool btstack_media_track(btstack_track_t *out) {
@@ -1541,26 +1704,18 @@ bool btstack_media_status(char *out, size_t size) {
 	return out[0] != '\0';
 }
 
-// The player object of the device that is streaming, remembered between polls.
-// Looking it up costs a GetManagedObjects -- every object bluez has, with every
-// property of each -- and this is asked once a second while a device is
-// streaming. The path is only worth what the Get on it answers, so a Get that
-// fails throws it away and the next poll looks it up again.
-static char media_player_path[OBJECT_PATH_MAX];
-static char media_player_address[BT_ADDR_MAX];
-
 static bool player_property(dbus_conn_t *c, const char *path, const char *name, const char *expect,
 							dbus_reader_t *out) {
-	dbus_writer_t *w = dbus_call_begin(c, BLUEZ_SERVICE, path, PROPS_IFACE, "Get", "ss");
-	dbus_w_string(w, BLUEZ_MEDIA_PLAYER_IFACE);
-	dbus_w_string(w, name);
-	if (!dbus_call_send(c, CALL_MS, NULL, 0)) {
-		return false;
-	}
+	return get_property(c, path, BLUEZ_MEDIA_PLAYER_IFACE, name, expect, out);
+}
 
-	dbus_reply_reader(c, out);
-	char sig[16];
-	return dbus_r_signature(out, sig, sizeof(sig)) && strcmp(sig, expect) == 0;
+// Whether `path` is still the player followed: the phone may have turned to
+// another while this one was being asked.
+static bool still_followed(const char *path) {
+	pthread_mutex_lock(&lock);
+	bool same = strcmp(media_player_path, path) == 0;
+	pthread_mutex_unlock(&lock);
+	return same;
 }
 
 void btstack_refresh_media_status(const char *address) {
@@ -1571,38 +1726,33 @@ void btstack_refresh_media_status(const char *address) {
 		return;
 	}
 
-	char path[OBJECT_PATH_MAX];
-	if (strcmp(media_player_address, address) == 0 && media_player_path[0]) {
-		snprintf(path, sizeof(path), "%s", media_player_path);
-	} else if (remote_player_path(c, address, path, sizeof(path))) {
-		snprintf(media_player_path, sizeof(media_player_path), "%s", path);
-		snprintf(media_player_address, sizeof(media_player_address), "%s", address);
-	} else {
-		media_player_path[0] = '\0';
-		return;
-	}
-
 	char status[32] = "";
 	btstack_track_t track;
 	bool answered_status = false;
 	bool answered_track = false;
-	memset(&track, 0, sizeof(track));
-
+	char path[OBJECT_PATH_MAX];
 	dbus_reader_t r;
-	if (player_property(c, path, "Status", "s", &r)) {
-		answered_status = dbus_r_string(&r, status, sizeof(status));
-	}
 
-	// And what it is playing. Read here as well as caught on the signal:
-	// connecting to a device that is already playing brings no announcement
-	// with it, and the page would sit empty until the next track.
-	if (player_property(c, path, "Track", "a{sv}", &r)) {
-		read_track_props(&r, &track);
-		answered_track = true;
-	}
+	// Twice at most: a remembered path that answers nothing has gone or been
+	// renumbered, and is looked up again.
+	for (int attempt = 0; attempt < 2 && !answered_status && !answered_track; attempt++) {
+		if (!remote_player_path(c, address, attempt > 0, path, sizeof(path))) {
+			return;
+		}
+		memset(&track, 0, sizeof(track));
+		if (player_property(c, path, "Status", "s", &r)) {
+			answered_status = dbus_r_string(&r, status, sizeof(status));
+		}
 
-	if (!answered_status && !answered_track) {
-		media_player_path[0] = '\0'; // the object went away or was renumbered
+		// And what it is playing. Read here as well as caught on the signal:
+		// connecting to a device that is already playing brings no announcement
+		// with it, and the page would sit empty until the next track.
+		if (player_property(c, path, "Track", "a{sv}", &r)) {
+			read_track_props(&r, &track);
+			answered_track = true;
+		}
+	}
+	if ((!answered_status && !answered_track) || !still_followed(path)) {
 		return;
 	}
 
@@ -1612,7 +1762,7 @@ void btstack_refresh_media_status(const char *address) {
 	// a moment earlier. What empties the caches is the sender going away, which
 	// btstack_forget_media() is for.
 	if (answered_track) {
-		store_track(&track);
+		store_track(&track, false);
 	}
 
 	if (answered_status) {
@@ -1630,16 +1780,19 @@ void btstack_refresh_media_status(const char *address) {
 }
 
 void btstack_refresh_media_position(const char *address) {
+	char path[OBJECT_PATH_MAX];
 	pthread_mutex_lock(&lock);
 	dbus_conn_t *c = conn;
+	bool known = address && media_player_path[0] && strcmp(media_player_address, address) == 0;
+	snprintf(path, sizeof(path), "%s", media_player_path);
 	pthread_mutex_unlock(&lock);
-	if (!c || !address || !media_player_path[0] || strcmp(media_player_address, address) != 0) {
+	if (!c || !known) {
 		return;
 	}
 	dbus_reader_t r;
 	uint32_t position = UINT32_MAX;
-	if (player_property(c, media_player_path, "Position", "u", &r) && dbus_r_u32(&r, &position) &&
-		position != UINT32_MAX) {
+	if (player_property(c, path, "Position", "u", &r) && dbus_r_u32(&r, &position) && position != UINT32_MAX &&
+		still_followed(path)) {
 		pthread_mutex_lock(&lock);
 		media_pos_set(position);
 		pthread_mutex_unlock(&lock);
@@ -1654,14 +1807,15 @@ uint32_t btstack_media_position(void) {
 }
 
 void btstack_forget_media(void) {
-	media_player_path[0] = '\0';
-	media_player_address[0] = '\0';
-
 	btstack_track_t empty;
 	memset(&empty, 0, sizeof(empty));
-	store_track(&empty);
+	store_track(&empty, true);
 
 	pthread_mutex_lock(&lock);
+	media_player_path[0] = '\0';
+	media_player_address[0] = '\0';
+	media_player_named = false;
+	media_empty_reads = 0;
 	media_status[0] = '\0';
 	media_pos_set(0);
 	pthread_mutex_unlock(&lock);
@@ -1682,7 +1836,7 @@ bool btstack_media_command(const char *address, const char *member) {
 	}
 
 	char path[OBJECT_PATH_MAX];
-	if (remote_player_path(c, address, path, sizeof(path))) {
+	if (remote_player_path(c, address, false, path, sizeof(path))) {
 		if (call_ok(BLUEZ_SERVICE, path, BLUEZ_MEDIA_PLAYER_IFACE, member, CALL_MS)) {
 			return true;
 		}

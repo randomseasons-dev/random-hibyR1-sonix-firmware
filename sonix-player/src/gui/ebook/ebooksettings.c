@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "src/gui/ebook/ebookbar.h"
+#include "src/gui/ebook/ebookreader.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/shell/settingsrow.h"
@@ -10,7 +11,8 @@
 #include "src/gui/shell/theme.h"
 #include "src/system/core/lang.h"
 
-lv_obj_t *ebooksettings_screen;
+lv_obj_t *ebooksettings_screen; // Text, Settings, Reading bar
+static lv_obj_t *bar_screen;
 
 // ---------------------------------------------------------------------------
 // What goes along the bottom of a page of a book
@@ -150,17 +152,30 @@ static void unloaded_cb(lv_event_t *e) {
 	}
 }
 
+static void open_cb(lv_event_t *e) {
+	lv_obj_t *const *page = lv_event_get_user_data(e);
+	if (*page) {
+		switch_screen(*page);
+	}
+}
+
 void ebooksettings_init(gui_config_t *cfg) {
 	ebooksettings_screen = lv_obj_create(NULL);
-	lv_obj_add_style(ebooksettings_screen, &theme_style_screen, 0);
-	settingsrow_title(ebooksettings_screen, cfg, "ebooksettings_reading_bar");
+	lv_obj_t *container = settingsrow_page(ebooksettings_screen, cfg, "settings");
+	settingsrow_add(container, "ebookreader_font_settings", NULL, open_cb, &ebooktext_screen);
+	settingsrow_add(container, "ebookreader_book_theme", NULL, open_cb, &ebooklook_screen);
+	settingsrow_add(container, "ebooksettings_reading_bar", NULL, open_cb, &bar_screen);
+
+	bar_screen = lv_obj_create(NULL);
+	lv_obj_add_style(bar_screen, &theme_style_screen, 0);
+	settingsrow_title(bar_screen, cfg, "ebooksettings_reading_bar");
 
 	list_top = settingsrow_content_top(cfg);
 	list_bottom = (int32_t)cfg->screen_height;
 
 	// --- the paper, with the strip on it: a child of the screen and not of the
 	// list, which is what keeps it still while the list moves under it.
-	preview_paper = lv_obj_create(ebooksettings_screen);
+	preview_paper = lv_obj_create(bar_screen);
 	lv_obj_remove_style_all(preview_paper);
 	lv_obj_set_size(preview_paper, (int32_t)cfg->screen_width - 2 * cfg->padding, LV_SIZE_CONTENT);
 	lv_obj_set_pos(preview_paper, cfg->padding, list_top);
@@ -188,7 +203,7 @@ void ebooksettings_init(gui_config_t *cfg) {
 	ebookbar_create(&preview, preview_paper, (int32_t)cfg->screen_width - 2 * cfg->padding - 28);
 
 	// --- and the switches, in what scrolls
-	option_list = lv_obj_create(ebooksettings_screen);
+	option_list = lv_obj_create(bar_screen);
 	lv_obj_set_width(option_list, lv_pct(100));
 	lv_obj_set_x(option_list, 0);
 	lv_obj_set_style_bg_opa(option_list, 0, 0);
@@ -217,9 +232,9 @@ void ebooksettings_init(gui_config_t *cfg) {
 
 	relayout();
 
-	lv_obj_add_event_cb(ebooksettings_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
-	lv_obj_add_event_cb(ebooksettings_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
-	switcher_attach_back_gesture(ebooksettings_screen);
+	lv_obj_add_event_cb(bar_screen, loaded_cb, LV_EVENT_SCREEN_LOADED, NULL);
+	lv_obj_add_event_cb(bar_screen, unloaded_cb, LV_EVENT_SCREEN_UNLOADED, NULL);
+	switcher_attach_back_gesture(bar_screen);
 	switcher_attach_back_gesture(option_list);
 	player_sheet_attach_drag(option_list, true);
 	theme_register_refresh(refresh_theme);

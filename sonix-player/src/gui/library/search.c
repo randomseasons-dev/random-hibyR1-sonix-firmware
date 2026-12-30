@@ -86,6 +86,14 @@ static int cat_count[CAT_COUNT];
 static int cat_scroll[CAT_COUNT];
 static category_t current_cat = CAT_TRACKS;
 
+// R1 fork 1.5.10: opened from All tracks or from Albums, the page looks through
+// that list alone and offers no other. CAT_COUNT for the one on the Music page,
+// whose query waits here meanwhile.
+static category_t scope = CAT_COUNT;
+static char main_query[256];
+static bool main_ran; // with its results on show
+static category_t main_cat = CAT_TRACKS;
+
 typedef struct {
 	lv_obj_t *button;
 	lv_obj_t *icon;
@@ -674,6 +682,9 @@ static void run_search(const char *query, bool keep_place) {
 	snprintf(searched, sizeof(searched), "%s", wanted);
 	int total = 0;
 	for (int i = 0; i < CAT_COUNT; i++) {
+		if (scope != CAT_COUNT && i != (int)scope) {
+			continue;
+		}
 		cat_ix[i] = library_index_open(CAT_KIND[i], LIBRARY_FILTER_SEARCH, wanted, LIBRARY_ORDER_DEFAULT, false);
 		cat_count[i] = library_index_count(cat_ix[i]);
 		total += cat_count[i];
@@ -694,7 +705,7 @@ static void run_search(const char *query, bool keep_place) {
 	}
 
 	// The category last looked at, while it has hits; else the first that has.
-	category_t cat = was;
+	category_t cat = scope != CAT_COUNT ? scope : was;
 	if (cat_count[cat] == 0) {
 		for (int i = 0; i < CAT_COUNT; i++) {
 			if (cat_count[i] > 0) {
@@ -703,7 +714,7 @@ static void run_search(const char *query, bool keep_place) {
 			}
 		}
 	}
-	lv_obj_set_hidden(pills, false);
+	lv_obj_set_hidden(pills, scope != CAT_COUNT);
 	lv_obj_set_hidden(results, false);
 	show_category(cat);
 }
@@ -762,7 +773,8 @@ static void kb_search_cb(lv_event_t *e) {
 // slide the hits under the keys.
 static void layout_results(void) {
 	bool kb_visible = keyboard_is_visible(keyboard);
-	int top = results_top + SEARCH_PILLS_H + SEARCH_PILLS_GAP;
+	int top = results_top + (scope != CAT_COUNT ? 0 : SEARCH_PILLS_H + SEARCH_PILLS_GAP);
+	lv_obj_set_y(results, top);
 	int height = screen_h - top - (kb_visible ? keyboard_height : 0);
 	if (height < 60) {
 		height = 60;
@@ -820,7 +832,42 @@ static void refresh_theme(void) {
 
 // ---------------------------------------------------------------------------
 
-void search_open(void) { switch_screen(search_screen); }
+static void scope_set(category_t wanted) {
+	const char *text = lv_textarea_get_text(field);
+	if (scope == CAT_COUNT && wanted != CAT_COUNT) {
+		snprintf(main_query, sizeof(main_query), "%s", text ? text : "");
+		main_ran = searched[0] != '\0';
+		main_cat = current_cat;
+	}
+	bool back_to_main = scope != CAT_COUNT && wanted == CAT_COUNT;
+	if (!back_to_main && wanted == CAT_COUNT) {
+		return; // already there, as it was left
+	}
+	scope = wanted;
+	results_clear();
+	lv_textarea_set_placeholder_text(field, tr(wanted == CAT_TRACKS	  ? "search_in_tracks"
+											   : wanted == CAT_ALBUMS ? "search_in_albums"
+																	  : "search"));
+	lv_textarea_set_text(field, back_to_main ? main_query : "");
+	refresh_clear_button();
+	if (back_to_main) {
+		current_cat = main_cat;
+		if (main_ran) {
+			run_search(main_query, false);
+		}
+	}
+	search_keyboard_show(searched[0] == '\0');
+}
+
+void search_open(void) {
+	scope_set(CAT_COUNT);
+	switch_screen(search_screen);
+}
+
+void search_open_in(library_list_t list) {
+	scope_set(list == LIBRARY_LIST_ALBUMS ? CAT_ALBUMS : CAT_TRACKS);
+	switch_screen(search_screen);
+}
 
 void search_init(gui_config_t *cfg) {
 	search_screen = lv_obj_create(NULL);

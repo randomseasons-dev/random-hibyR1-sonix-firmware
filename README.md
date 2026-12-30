@@ -1,5 +1,4 @@
-﻿
-﻿# randomseasons firmware for the HiBy R1
+# randomseasons firmware for the HiBy R1
 
 Custom firmware for the **HiBy R1**, and only the R1. It replaces HiBy's music
 app with an open-source player and adds what the R1 was missing: a wireless
